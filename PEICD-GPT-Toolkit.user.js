@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         GPT 工具包
 // @namespace    https://peicd100.local/
-// @version      2.5.4
-// @description  PEICD GPT Toolkit v2.5.4（GitHub 更新版）
+// @version      2.5.5
+// @description  PEICD GPT Toolkit v2.5.5（GitHub 更新版）
 // @author       PEICD100
 // @license      AGPL-3.0
 // @match        https://chatgpt.com/*
@@ -337,7 +337,7 @@
 (() => {
   "use strict";
 
-  const TOOLKIT_VERSION = "2.5.4";
+  const TOOLKIT_VERSION = "2.5.5";
   const IS_GEMINI = location.hostname === "gemini.google.com";
   const IS_CLAUDE = location.hostname === "claude.ai";
   const IS_GEMINI_OR_CLAUDE = IS_GEMINI || IS_CLAUDE;
@@ -19451,7 +19451,7 @@ dialog.pt-panel>header{border-bottom:1px solid var(--pt-edge);font-size:18px}
 dialog.pt-panel>header strong{margin-right:auto}
 dialog.pt-panel>footer{border-top:1px solid var(--pt-edge)}
 .pt-panel small,.pt-options small{font-size:13px;color:var(--pt-muted);font-weight:400;line-height:1.55}
-.pt-panel button,.pt-toast button{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:none;min-height:42px;min-width:40px;border-radius:8px;cursor:pointer;touch-action:manipulation;border:1px solid transparent;background:transparent;font:inherit;font-size:14px;font-weight:550;color:inherit;text-align:inherit;padding:4px 7px;line-height:1.45;user-select:none}
+.pt-panel button{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:none;min-height:42px;min-width:40px;border-radius:8px;cursor:pointer;touch-action:manipulation;border:1px solid transparent;background:transparent;font:inherit;font-size:14px;font-weight:550;color:inherit;text-align:inherit;padding:4px 7px;line-height:1.45;user-select:none}
 .pt-panel :is(footer,.pt-actions) button{flex:1 1 auto;background:var(--pt-panel);border-color:var(--pt-edge);padding-inline:12px}
 .pt-panel button.primary{background:var(--pt-key);color:var(--pt-ink)}
 .pt-panel button.danger{color:var(--pt-bad)}
@@ -19494,7 +19494,6 @@ dialog.pt-panel>footer{border-top:1px solid var(--pt-edge)}
 .pt-category svg:nth-of-type(2){margin-left:auto}
 .pt-toast{position:fixed;z-index:2147483647;display:flex;align-items:center;gap:12px;left:50%;transform:translateX(-50%);bottom:max(14px,env(safe-area-inset-bottom));max-width:94%;width:max-content;padding:10px 18px;border:1px solid var(--pt-edge);border-radius:12px;background:var(--pt-panel);box-shadow:0 3px 20px #0004}
 body>.pt-toast{bottom:calc(100% - var(--pt-h) - var(--pt-y) + 20px)}
-.pt-toast button{color:var(--pt-accent);font-weight:650}
 .pt-panel>.pt-toast{bottom:78px}
 .pt-library.quick .pt-body,html[data-peicd-narrow] .pt-library .pt-body{display:flex;flex-direction:column}
 .pt-library.quick .pt-pane,html[data-peicd-narrow] .pt-library:not(.editing) .pt-pane,html[data-peicd-narrow] .pt-library.editing .pt-side{display:none}
@@ -19720,13 +19719,12 @@ html[data-peicd-narrow] .pt-panel>header{flex-wrap:nowrap}
       const old=overlay;if(!old)return;
       overlay=null;old.onExit?.();old.close();old.remove();
     }
-    function notice(message,undo) {
+    function notice(message) {
       toast?.remove();clearTimeout(toastTimer);
       const node=toast=el('div','pt-toast');node.id='peicd-studio-feedback';node.dataset.peicdOwnedControl='1';
       const text=el('span','',message);text.setAttribute('role','status');node.append(text);
-      if(undo)node.append(btn('復原',()=>{node.remove();undo()}));
       (overlay||document.body).append(node);
-      toastTimer=setTimeout(()=>node.remove(),undo?6500:2700);
+      toastTimer=setTimeout(()=>node.remove(),2700);
     }
     function dialog(title,kind='sheet',id='peicd-studio-dialog') {
       close();
@@ -19935,27 +19933,17 @@ html[data-peicd-narrow] .pt-panel>header{flex-wrap:nowrap}
       }
       function select(id){
         if(!save())return;
-        const before=state(),previous=before.hasChatMemory?before.selectedId:'',chat=before.conversationKey;
-        const assign=value=>value?ChatAutoMemory.setCurrentValue(field,value,key+'-selection'):ChatAutoMemory.clearCurrentValue(field);
-        if(assign(id)===false){notice('未能保存目前聊天的選擇');return}
+        const saved=id?ChatAutoMemory.setCurrentValue(field,id,key+'-selection'):ChatAutoMemory.clearCurrentValue(field);
+        if(saved===false){notice('未能保存目前聊天的選擇');return}
         selected=state().selectedId;
         onSave?.(data);
         if(quick)close();else{editId=selected;render()}
-        notice((id?'已選用「'+item(id).name+'」':'已恢復全域預設')+(ChatAutoMemory.getEffectiveBoolean(key+'Enabled')?'':' · '+label+'仍停用'),()=>{
-          if(ChatAutoMemory.conversationKey(location.href)!==chat||ChatAutoMemory.getCurrentValue(field,'')!==id)return notice('聊天或選擇已變更');
-          assign(previous);if(d.isConnected){selected=state().selectedId;editId=selected;render();onSave?.(data)}
-        });
       }
-      function change(message,mutate,after){
+      function change(mutate,after){
         if(!save())return;
-        const before=merge(data),pos=list.scrollTop;
+        const before=merge(data);
         mutate();if(!write()){data=before;dirty=false;render();return}
-        const saved=last;selected=state().selectedId;render();after?.();
-        notice(message,()=>{
-          if(!d.isConnected||dirty||!jsonValuesEqual(read(),saved))return notice('內容已變更，無法復原');
-          data=before;folded=new Set(data.folded);if(!write())return;
-          selected=state().selectedId;editId=selected;render();list.scrollTop=pos;
-        });
+        selected=state().selectedId;render();after?.();
       }
       const locate=(id,group=false)=>{
         const n=[...list.querySelectorAll(group?'[data-folder]':'[data-entry]')].find(e=>(group?e.dataset.folder:e.dataset.entry)===id);
@@ -19965,7 +19953,7 @@ html[data-peicd-narrow] .pt-panel>header{flex-wrap:nowrap}
       };
       function move(id,group,target,after=false){
         const p=item(id);if(!p||target===id)return;
-        change('已移動'+label,()=>{
+        change(()=>{
           data.presets.splice(data.presets.indexOf(p),1);p.group=group;
           const at=data.presets.findIndex(n=>n.id===target);
           data.presets.splice(at<0?data.presets.length:at+Number(after),0,p);
@@ -19974,7 +19962,7 @@ html[data-peicd-narrow] .pt-panel>header{flex-wrap:nowrap}
       }
       function moveFolder(id,target,after=false){
         if(!id||!target||id===target)return;
-        change('已調整資料夾順序',()=>{
+        change(()=>{
           const g=data.groups.splice(data.groups.findIndex(n=>n.id===id),1)[0];
           data.groups.splice(data.groups.findIndex(n=>n.id===target)+Number(after),0,g);
         },()=>locate(id,true))
@@ -20097,7 +20085,7 @@ html[data-peicd-narrow] .pt-panel>header{flex-wrap:nowrap}
           actions(up,down,btn('在此新增'+label,()=>edit(null,g.id),'','plus'));
           actions(btn('刪除資料夾',()=>{
             if(!confirm('刪除「'+g.name+'」？其中的'+label+'會保留在「未分類」。'))return;
-            change('已保留內容並移到未分類',()=>{
+            change(()=>{
               for(const p of data.presets)if(p.group===g.id)p.group='';
               data.groups.splice(i,1);folded.delete(g.id);folded.delete('');data.folded=[...folded];
             });
@@ -20146,21 +20134,21 @@ html[data-peicd-narrow] .pt-panel>header{flex-wrap:nowrap}
           const top=btn('移到頂端',()=>move(p.id,p.group,siblings[0].id));top.disabled=i===0;
           const up=btn('上移',()=>move(p.id,p.group,siblings[i-1].id),'','up');up.disabled=i===0;
           const down=btn('下移',()=>move(p.id,p.group,siblings[i+1].id,true),'','down');down.disabled=i===siblings.length-1;
-          const def=btn(p.id===data.selectedPresetId?'新聊天預設':'設為新聊天預設',()=>change('已更新新聊天預設',()=>{data.selectedPresetId=p.id}));
+          const def=btn(p.id===data.selectedPresetId?'新聊天預設':'設為新聊天預設',()=>change(()=>{data.selectedPresetId=p.id}));
           def.disabled=p.id===data.selectedPresetId;
           actions(top,up,down);
           actions(def,btn('複製',()=>{
             const copy={...p,id:createPromptPresetId(kind),name:normalizePromptPresetName(p.name+' 複本','複本')};
-            change('已複製'+label,()=>data.presets.splice(data.presets.indexOf(p)+1,0,copy),()=>{search.value='';renderRows();edit(copy);locate(copy.id)});
+            change(()=>data.presets.splice(data.presets.indexOf(p)+1,0,copy),()=>{search.value='';renderRows();edit(copy);locate(copy.id)});
           }),btn('刪除',()=>{
             if(!confirm('刪除「'+p.name+'」？使用它的聊天將改用全域預設。'))return;
-            change('已刪除'+label,()=>{
+            change(()=>{
               data.presets.splice(data.presets.indexOf(p),1);
               if(p.id===data.selectedPresetId)data.selectedPresetId=data.presets[0]?.id||'';
               editId='';
-            },()=>setTimeout(()=>{
+            },()=>{
               if(!read().presets.some(n=>n.id===p.id))ChatAutoMemory.removePresetReferences(field,p.id,key+'-delete');
-            },7000));
+            });
           },'danger'));
           pane.append(el('small','','編輯會自動儲存，所有使用這條'+label+'的聊天都會套用。'));
         }
