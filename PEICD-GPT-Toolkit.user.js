@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         GPT 工具包
 // @namespace    https://peicd100.local/
-// @version      2.6.0
-// @description  PEICD GPT Toolkit v2.6.0（GitHub 更新版）
+// @version      3.0.0
+// @description  PEICD GPT Toolkit v3.0.0（GitHub 更新版）
 // @author       PEICD100
 // @license      AGPL-3.0
 // @match        https://chatgpt.com/*
@@ -55,7 +55,7 @@
  * - LightSession for ChatGPT，LightSession Contributors，MIT；整合基準 master commit 300aade18bff188749d062ac2fad7216c7bc36ca。
  *
  * 版本歷史已移至 GPT_工具包_v2.2.9_CHANGELOG.md。
- * v2.6.0：黑白介面、用量與統計首頁、網頁版與 Codex 串流辨識。過往變更記錄見 v2.5.5。
+ * v3.0.0：平台適配、工具列排序與停靠、用量趨勢及手動容量分析。
  */
 
 
@@ -270,7 +270,7 @@
     return;
   }
 
-  const __PEICD_INSTANCE_VERSION__ = "2.6.0";
+  const __PEICD_INSTANCE_VERSION__ = "3.0.0";
   const __PEICD_INSTANCE_KEY__ = "__PEICD_GPT_TOOLKIT_INSTANCE_V2__";
   const __peicdPageWindow = (typeof unsafeWindow !== "undefined" && unsafeWindow) ? unsafeWindow : window;
   const __peicdInstanceToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -337,7 +337,7 @@
 (() => {
   "use strict";
 
-  const TOOLKIT_VERSION = "2.6.0";
+  const TOOLKIT_VERSION = "3.0.0";
   const IS_GEMINI = location.hostname === "gemini.google.com";
   const IS_CLAUDE = location.hostname === "claude.ai";
   const IS_GEMINI_OR_CLAUDE = IS_GEMINI || IS_CLAUDE;
@@ -738,10 +738,58 @@ html[data-peicd-chat-theme-custom="true"] :is(
   const DONE_NOTIFY_DEFAULT_COIN_VOLUME = 0.1;
 
   const TOOLBAR_VISIBILITY_KEY = 'peicd_toolkit_toolbar_visibility_v1';
+  const V3_PROFILE = "peicd_toolkit_preferences_v3";
+  function v3Prefs() {
+    const v=gmGet(V3_PROFILE, null);
+    return v && typeof v==='object' && !Array.isArray(v) ? v : {};
+  }
+  function v3Save(changes) {
+    const ok=gmSet(V3_PROFILE, {...v3Prefs(),...changes});
+    if(!ok)throw new Error('工具設定無法寫入，請檢查篡改猴。');
+    queueSettingsContinuityBackup("preferences-v3");
+  }
+  function v3Platform(){
+    return IS_GEMINI?'gemini':IS_CLAUDE?(claudeIsCode()?'claudeCode':'claude'):isLocalChat()?'codex':'web';
+  }
+  function v3Name(key=v3Platform()){
+    return ({web:'ChatGPT',codex:'ChatGPT Codex',claude:'Claude',claudeCode:'Claude Code',gemini:'Gemini'})[key]||'其他';
+  }
+  function platformPrefs(){return v3Prefs()[v3Platform()]||{}}
+  function setPlatformPrefs(values){v3Save({[v3Platform()]:{...platformPrefs(),...values}})}
+  function v3Node(tag,cls='',text=''){
+    const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n
+  }
+  function v3Button(label,fn,cls=''){
+    const n=v3Node('button',cls,label);n.type='button';n.addEventListener('click',fn);return n
+  }
+  function railOrder(){
+    const known=new Set(TOOL_BUTTON_ORDER);
+    const ids=v3Prefs().order;
+    return Array.from(new Set([...(Array.isArray(ids)?ids.filter(id=>known.has(id)):[]),...TOOL_BUTTON_ORDER]));
+  }
+  function railHidden(key,prefs=v3Prefs(),groups=readToolbarVisibility()){
+    if(key==='settings'||key==='toolRailCollapse'||key==='toolRailFullCollapse')return false;
+    if(typeof prefs.hidden?.[key]==='boolean')return prefs.hidden[key];
+    return Object.entries(FEATURE_TOOLBAR_BUTTONS).some(([id,keys])=>keys.includes(key)&&groups[id]===false);
+  }
+  function updateSide(side){
+    const rail=Toolkit.rail;
+    if(rail)rail.dataset.ptSide=side==='left'?'left':'right';
+    const select=document.getElementById('pt-dock-side');
+    if(select)select.value=side==='left'?'left':'right';
+  }
+  function setSide(side){v3Save({side});updateSide(side)}
+  function railControls(){
+    const row=v3Node('div','peicd-toolkit-setting-row pt-dock-row'),name=v3Node('label','peicd-toolkit-setting-copy','工具列停靠位置');
+    const s=v3Node('select');s.id='pt-dock-side';name.htmlFor=s.id;
+    for(const [id,text] of [['right','靠右'],['left','靠左']])s.add(new Option(text,id));
+    s.value=v3Prefs().side==='left'?'left':'right';s.onchange=()=>setSide(s.value);row.append(name,s);return row;
+  }
   const EXPORT_KEYS = [
     PROMPT_QUEUE_FEATURE_ENABLED_KEY,
     PROMPT_QUEUE_NEW_TAB_DEFAULT_ENABLED_KEY,
     TOOLBAR_VISIBILITY_KEY,
+    V3_PROFILE,
     TOOLKIT_SETTINGS_KEY,
     TOOLKIT_RAIL_COLLAPSED_KEY,
     TOOLKIT_RAIL_POSITION_KEY,
@@ -2636,20 +2684,23 @@ html[data-peicd-chat-theme-custom="true"] :is(
     scrollLock: "到底部（含跟隨最新訊息）",
     promptPrefix: "Prompt 前綴（含啟停）",
     promptNavigator: "上一個／下一個 Prompt",
+    ...(IS_CLAUDE?{promptSuffix:'Prompt 後綴（含啟停）',promptEditor:'Prompt 編輯器',promptQueue:'Prompt 佇列',tabStatusIcon:'分頁狀態圖示',rollingUsage:'提問用量統計',doneNotify:'完成通知與音效',discordWebhook:'Discord 通知',telegramNotifications:'Telegram 通知',exportPdfOptions:'匯出已載入訊息（PDF／TXT）',manualContext:'手動統計已載入的對話字數'}:{}),
   });
   const SHARED_PLATFORM_READING_TOOLS = new Set(['toc', 'scrollLock']);
   const GEMINI_READING_ROOT = '#chat-history';
-  const CLAUDE_READING_ROOT = '[data-testid="transcript-list"]';
+  const CLAUDE_READING_ROOT='[data-testid="transcript-list"],[data-testid="epitaxy-virtual-transcript"]';
   const CLAUDE_CHAT_COLUMN = '[data-testid="chat-column"]';
   const CLAUDE_USER_MESSAGE = '[data-testid="user-message"]';
   const CLAUDE_ASSISTANT_MESSAGE = '[data-testid="assistant-message"]';
   const CLAUDE_CHAT_ID = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
-  const CLAUDE_CHAT_KEY = new RegExp('^claude:' + CLAUDE_CHAT_ID + '$', 'i');
+  const CLAUDE_CHAT_KEY=new RegExp('^(?:claude:'+CLAUDE_CHAT_ID+'|claude-code:[a-zA-Z0-9_-]{6,160})$','i');
   const CLAUDE_CHAT_PATH = new RegExp('^/chat/(' + CLAUDE_CHAT_ID + ')/?$', 'i');
   const claudeConversationId = pathname => pathname.match(CLAUDE_CHAT_PATH)?.[1]?.toLowerCase() || '';
   const READING_HIDDEN_SELECTOR = '[hidden], [inert], [aria-hidden="true"], [data-app-shell-active-page="false"]';
   const LOCAL_CHAT_PATH = /^\/local\/([a-z0-9-]{8,120})\/?$/i;
   function chatSurface() {
+    if(IS_CLAUDE)return claudeIsCode()?'claudecode':'claude';
+    if(IS_GEMINI)return 'gemini';
     if (!HOST.isChatGPT) return "unknown";
     if (LOCAL_CHAT_PATH.test(location.pathname)) return "codex";
     const main = findNativeReadingRoot();
@@ -2662,15 +2713,17 @@ html[data-peicd-chat-theme-custom="true"] :is(
   const LOCAL_MESSAGE = '[data-history-message-id][data-content-search-unit-key]';
   const LOCAL_COMPOSER = '[data-codex-composer-root] [data-codex-composer="true"][data-composer-markdown][role="textbox"]';
   function isCurrentClaudeTranscript(root) {
-    const column = root?.closest(CLAUDE_CHAT_COLUMN);
-    const renderedId = column?.dataset.convId?.toLowerCase();
-    return !!column && (!renderedId || renderedId === claudeConversationId(location.pathname));
+    if(!root?.isConnected||root.closest(READING_HIDDEN_SELECTOR)||!activeClaudeNode(root))return false;
+    if(root.matches(codeRoot))return true;
+    const column=root.closest(CLAUDE_CHAT_COLUMN);
+    const id=column?.dataset.convId?.toLowerCase();
+    return !!column&&(!id||id==='[redacted]'||id===claudeConversationId(location.pathname));
   }
   function findNativeReadingRoot() {
     if (IS_CLAUDE) {
-      return Array.from(document.querySelectorAll(CLAUDE_READING_ROOT)).find(root =>
-        !root.closest(READING_HIDDEN_SELECTOR) && root.getClientRects().length && isCurrentClaudeTranscript(root)
-      ) || null;
+      const candidates=Array.from(document.querySelectorAll(CLAUDE_READING_ROOT)).filter(isCurrentClaudeTranscript);
+      const code=claudeIsCode();
+      return candidates.find(root=>root.matches(codeRoot)===code)||null;
     }
     if (HOST.isChatGPT) {
       const active = document.querySelector('main[data-app-shell-active-page="true"],[data-app-shell-active-page="true"] main');
@@ -2695,11 +2748,236 @@ html[data-peicd-chat-theme-custom="true"] :is(
   const GEMINI_EDIT_AREA = 'user-query, user-query-content';
   const GEMINI_EDIT_SEND = 'button[data-test-id="edit-submit-button"], button[aria-label="Update" i], button[aria-label="更新"]';
   const geminiConversationId = pathname => pathname.match(/\/app\/([a-f0-9]{8,120})(?:\/|$)/i)?.[1]?.toLowerCase() || '';
-  const CLAUDE_COMPOSER = '[data-testid="chat-input"][contenteditable="true"]';
-  const CLAUDE_INPUT_AREA = 'form[data-composer-card-holder], [data-chat-input-container]';
-  const CLAUDE_SEND_BUTTON = 'button[data-testid="chat-input-send"]';
+  const CLAUDE_COMPOSER='[data-testid="chat-input"],[data-testid="code-prompt-input"]';
+  const CLAUDE_INPUT_AREA='form[data-composer-card-holder], [data-chat-input-container],[data-testid="primary-pane"],[data-testid="chat-column"]';
+  const CLAUDE_SEND_BUTTON='button[data-testid="chat-input-send"],button[data-testid="code-prompt-send"]';
   const PLATFORM_COMPOSER = IS_CLAUDE ? CLAUDE_COMPOSER : GEMINI_COMPOSER;
   const PLATFORM_INPUT_AREA = IS_CLAUDE ? CLAUDE_INPUT_AREA : GEMINI_INPUT_AREA;
+
+  const codeRoot='[data-testid="epitaxy-virtual-transcript"]';
+  const codeScope='[data-testid="primary-pane"]';
+  const codeEditor='[data-testid="code-prompt-input"]';
+  const plainEditor='[data-testid="chat-input"]';
+  function activeClaudeNode(node){
+    if(!node?.isConnected||node.closest(READING_HIDDEN_SELECTOR)||!node.getClientRects().length)return false;
+    const style=getComputedStyle(node);
+    return style.visibility==='visible'&&style.display!=='none'&&style.opacity!=='0';
+  }
+  function liveClaude(scope,selector){
+    if(!scope)return null;
+    return [...scope.querySelectorAll(selector)].find(activeClaudeNode)||null;
+  }
+  function claudeIsCode(){
+    if(!IS_CLAUDE)return false;
+    if(liveClaude(document,codeEditor+','+codeRoot))return true;
+    if(liveClaude(document,plainEditor))return false;
+    return /^\/code(?:\/|$)/i.test(location.pathname);
+  }
+  function claudeEditor(){
+    const root=findNativeReadingRoot();
+    const code=root?root.matches(codeRoot):claudeIsCode();
+    const host=root?.closest(code?codeScope:CLAUDE_CHAT_COLUMN)||document;
+    const base=liveClaude(host,code?codeEditor:plainEditor);
+    const field=base?.matches('textarea,[contenteditable="true"],[contenteditable="plaintext-only"]')?base:liveClaude(base,'textarea,[contenteditable="true"],[contenteditable="plaintext-only"]');
+    return field&&field.getAttribute('aria-disabled')!=='true'&&!field.disabled&&!field.readOnly?field:null;
+  }
+  function claudeLive(){
+    const root=findNativeReadingRoot(),code=root?root.matches(codeRoot):claudeIsCode();
+    const pane=root?.closest(code?codeScope:CLAUDE_CHAT_COLUMN)||liveClaude(document,code?codeEditor:plainEditor)?.closest(code?codeScope:CLAUDE_CHAT_COLUMN);
+    const target=pane||root||document;
+    const find=sel=>liveClaude(target,sel);
+    const send=find(code?'button[data-testid="code-prompt-send"]':'button[data-testid="chat-input-send"]');
+    const stop=find(code?'button[data-testid="code-prompt-stop"]':'button[data-testid="chat-input-stop"],button[data-testid="stop-button"]');
+    const rows=root?.querySelectorAll('[data-testid="transcript-row"]'),last=rows?.[rows.length-1];
+    const busy=!!(stop||root?.getAttribute('aria-busy')==='true'||root?.querySelector('[data-turn-working="true"],[data-perf-row-streaming="true"]')||liveClaude(root,'[data-is-streaming="true"],[data-testid="streaming-indicator"]'));
+    const permissionSelectors='[data-testid="permission-request"],[data-testid="approval-request"],[data-testid="user-input-request"],[data-testid="tool-approval"],[data-testid="permission-prompt"],[data-testid="ask-user-question"],[data-permission-request]';
+    const awaiting=find(permissionSelectors)||liveClaude(document,'[role="dialog"] :is('+permissionSelectors+')');
+    const permission=awaiting||[...target.querySelectorAll('[role="dialog"] button,[data-testid*="permission"] button,[data-testid*="approval"] button')].some(n=>activeClaudeNode(n)&&/^(?:Allow once|Allow always|Approve|允許一次|允許|核准|批准|同意執行)$/i.test(n.textContent.trim()));
+    const failure=find('[data-testid="error-banner"],[data-testid="rate-limit-error"],[data-testid="message-send-error"]')||liveClaude(last,'[data-testid="retry-button"],[data-testid="error-message"]');
+    const input=liveClaude(target,code?codeEditor:plainEditor);
+    const state=permission?'waiting':failure?'error':busy?'working':(input||send)?'idle':'unknown';
+    return {root,code,send,stop,input,state,busy:state==='working',ready:state==='idle'};
+  }
+  function claudeIdentity(pathname){
+    const id=claudeConversationId(pathname);if(id)return 'claude:'+id;
+    const code=pathname.match(/^\/(?:code|cowork)\/(?:sessions?\/|tasks?\/)?([a-zA-Z0-9_-]{6,160})\/?$/);
+    return code && !['settings','projects','sessions'].includes(code[1])?'claude-code:'+code[1]:''
+  }
+  function claudePromptParts(current){
+    const load=(k,kind)=>isFeatureEnabled(k)&&ChatAutoMemory.getEffectiveBoolean(k+'Enabled')?
+      getPromptPresetTextForCurrentChat(toolkitSettings[k],kind):'';
+    const norm=s=>String(s||'').replace(/\u00a0/g,' ').replace(/\u200b/g,'').trim();
+    const pre=load('promptPrefix','prefix'),post=load('promptSuffix','suffix');
+    let head=norm(pre)&&!norm(current).startsWith(norm(pre))?pre+(pre.endsWith('\n')?'\n':'\n\n'):'';
+    let tail=norm(post)&&!norm(current).endsWith(norm(post))?(current.endsWith('\n')?'\n':'\n\n')+post:'';
+    return {head,tail,whole:head+current+tail}
+  }
+  const ctext=n=>String(n?.value??n?.innerText??n?.textContent??'').replace(/\u00a0/g,' ').replace(/\u200b/g,'').trim();
+  const normClaude=s=>String(s).replace(/[\s\u200b]+/g,' ').trim();
+  function insertClaudeText(el,text,atEnd){
+    if(!text)return;
+    el.focus({preventScroll:true});
+    if(el instanceof HTMLTextAreaElement){
+      const at=atEnd?el.value.length:0;el.setRangeText(text,at,at,'end');
+      el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
+      return;
+    }
+    const r=document.createRange(),sel=getSelection();
+    let node=atEnd?el.lastElementChild:el.firstElementChild;
+    if(!node||!node.matches('p,div')||node.contentEditable==='false')node=el;
+    r.selectNodeContents(node);r.collapse(!atEnd);sel.removeAllRanges();sel.addRange(r);
+    document.execCommand('insertText',false,text);
+  }
+  function claudeUsable(button){return activeClaudeNode(button)&&!button.disabled&&button.getAttribute('aria-disabled')!=='true'}
+  function claudeWitness(live=claudeLive()){
+    const nodes=live.root?.querySelectorAll(CLAUDE_USER_MESSAGE),u=nodes?.[nodes.length-1];
+    return {node:u,key:u?.id||u?.closest('[data-testid="transcript-row"]')?.dataset.index||'',count:nodes?.length||0}
+  }
+  function claudeAccepted(before,live){
+    const after=claudeWitness(live);
+    return live.busy||!!after.node&&(after.count>before.count||after.key&&after.key!==before.key||(!after.key&&after.node!==before.node));
+  }
+  function notePlatformPrompt(key){
+    void RollingQuestionCounter.recordSubmission({source:'native-submit',kind:'new-prompt',classification:{experience:key,confidence:'high',experienceReason:'native-send',mode:'unknown'}}).catch(()=>{});
+  }
+
+
+  function installClaudeInput(){
+    let editing=false,submitting=false;
+    function observe(before,key){
+      const start=Date.now(),origin=claudeIdentity(location.pathname);
+      function confirm(){
+        if(origin&&origin!==claudeIdentity(location.pathname))return;
+        const live=claudeLive();
+        if(claudeAccepted(before,live)){notePlatformPrompt(key);return}
+        if(Date.now()-start<4500)setTimeout(confirm,180);
+      }
+      setTimeout(confirm,70)
+    }
+    function handle(e){
+      if(!e.isTrusted||e.defaultPrevented||!(e.target instanceof Element)||ToolkitResetFence.isBlocked())return;
+      const enter=e.type==='keydown';
+      if(enter&&(e.key!=='Enter'||e.isComposing||e.keyCode===229||e.repeat||e.shiftKey||e.ctrlKey||e.metaKey||e.altKey))return;
+      if(!enter&&!e.target.closest('button[data-testid="chat-input-send"],button[data-testid="code-prompt-send"]'))return;
+      const input=claudeEditor();if(!input||(enter&&!input.contains(e.target)))return;
+      const live=claudeLive();
+      if(!enter&&!live.send?.contains(e.target))return;
+      if(!live.ready||!claudeUsable(live.send))return;
+      const current=ctext(input);if(!current)return;
+      if(editing){e.preventDefault();e.stopImmediatePropagation();return}
+      if(submitting)return;
+      const before=claudeWitness(live),key=live.code?'claudecode':'claude';
+      const parts=claudePromptParts(current);
+      if(!parts.head&&!parts.tail){submitting=true;setTimeout(()=>submitting=false,90);observe(before,key);return}
+      e.preventDefault();e.stopImmediatePropagation();editing=true;
+      const route=location.href;
+      try{
+        insertClaudeText(input,parts.tail,true);insertClaudeText(input,parts.head,false);
+      }catch{editing=false;Toolkit.setStatus('未能加入前後綴，請檢查草稿。');return}
+      let attempts=0;
+      function send(){
+        const after=claudeLive();
+        if(route!==location.href||input!==claudeEditor()||normClaude(ctext(input))!==normClaude(parts.whole)||!after.ready){
+          editing=false;Toolkit.setStatus('對話或草稿已變更，請確認後自行送出。');return
+        }
+        if(!claudeUsable(after.send)){
+          if(++attempts<8){setTimeout(send,50);return}
+          editing=false;Toolkit.setStatus('已加入前後綴，請確認草稿後送出。');return
+        }
+        editing=false;after.send.click();observe(before,key);
+      }
+      setTimeout(send,20);
+    }
+    document.addEventListener('click',handle,true);document.addEventListener('keydown',handle,true)
+  }
+  function observeGeminiSubmit(){
+    let waiting=false;
+    function handle(e){
+      if(waiting||!e.isTrusted||e.defaultPrevented||e.isComposing||e.keyCode===229)return;
+      const editor=liveClaude(document,GEMINI_COMPOSER);
+      if(!editor||!ctext(editor)||!(e.target instanceof Element))return;
+      if(e.type==='click'?!e.target.closest(GEMINI_SEND_BUTTON):!editor.contains(e.target)||e.key!=='Enter'||e.shiftKey||e.altKey||e.ctrlKey||e.metaKey||e.repeat)return;
+      const prev=findNativeReadingRoot()?.querySelectorAll('user-query').length||0,start=Date.now();waiting=true;
+      function check(){
+        if((findNativeReadingRoot()?.querySelectorAll('user-query').length||0)>prev){notePlatformPrompt('gemini');waiting=false}
+        else if(Date.now()-start<5000)setTimeout(check,250);else waiting=false
+      }
+      setTimeout(check,120);
+    }
+    document.addEventListener('click',handle,true);document.addEventListener('keydown',handle,true)
+  }
+
+  function chatInterlock(){
+    if(!HOST.isChatGPT)return '';
+    const scope=findNativeReadingRoot();
+    if(!scope)return 'unknown';
+    const question=liveClaude(scope,'[data-testid="permission-request"],[data-testid="approval-request"],[data-testid="user-input-request"],[data-testid="tool-approval"],[data-testid="ask-user-question"],[data-permission-request],[data-talvt-turn-state="waiting_for_user"]');
+    if(question)return 'waiting';
+    const last=scope.querySelectorAll('[data-talvt-turn-state]');
+    const tag=last[last.length-1]?.getAttribute('data-talvt-turn-state');
+    return /^(?:error|failed|aborted)$/.test(tag)?'error':'';
+  }
+
+  function notifyClaude(waiting,started){
+    if(ToolkitResetFence.isBlocked())return;
+    const name=v3Name(),title=waiting?name+' 需要你確認':name+' 回覆完成';
+    const text=waiting?'請返回對話處理，未確認前不會接續送出。':'請返回對話查看結果。';
+    const targetUrl=location.href;
+    if(!waiting||platformPrefs().wait!==false)NotificationReliabilityService.deliverLocal('done',{
+      localAllowed:NotificationReliabilityService.isLocalNotificationAllowed(false),
+      useSystem:true,useCoin:!waiting,title,text,targetUrl,volume:gmGet('gpt_done_coin_volume',DONE_NOTIFY_DEFAULT_COIN_VOLUME),
+      timeoutSeconds:gmGet(DONE_NOTIFY_TIMEOUT_SECONDS_KEY,0),completionSource:'claude-dom'
+    });
+    if(waiting){Toolkit.setStatus(title);return}
+    const data={conversationName:name,systemTitle:title,systemText:text,reason:'claude-dom',timestamp:Date.now(),targetUrl,generationStartedAt:started};
+    const options={dedupeKey:'claude|'+location.pathname+'|'+started};
+    for(const service of [DiscordWebhookService,TelegramNotificationService])if(service.shouldNotify('done'))void service.send('done',data,options).catch(()=>{});
+  }
+  function updateClaudeStatus(live){
+    const key=location.pathname,now=Date.now();
+    let s=updateClaudeStatus.current;
+    if(!s||s.key!==key){
+      s=updateClaudeStatus.current={key,began:0,idleAt:0,waiting:false,done:0,last:'',skip:false};
+    }
+    const kind=live.state;
+    if(kind==='working'){
+      if(!s.began)s.began=now;
+      s.waiting=false;s.idleAt=0
+    }else if(kind==='waiting'){
+      if(!s.waiting){s.waiting=true;notifyClaude(true,s.began||now)}
+      s.idleAt=0;
+    }else if(kind==='error'){
+      s.began=0;s.idleAt=0;s.waiting=false
+    }else if(kind==='unknown'){
+      s.idleAt=0;if(!s.unknownSince)s.unknownSince=now;
+      if(s.began&&now-s.unknownSince>10000)s.began=0;
+    }else if(s.began&&live.root){
+      if(!s.idleAt){
+        s.idleAt=now;
+        setTimeout(()=>{if(s===updateClaudeStatus.current)TabStatusIconService.refresh()},850)
+      }
+      if(now-s.idleAt>=800){
+        const started=s.began;s.began=0;
+        const lastMessage=live.root.querySelectorAll(CLAUDE_USER_MESSAGE+','+CLAUDE_ASSISTANT_MESSAGE);
+        const answer=lastMessage[lastMessage.length-1];
+        if(!s.skip&&answer?.matches(CLAUDE_ASSISTANT_MESSAGE)&&ctext(answer)){
+          s.done=now;
+          queueMicrotask(()=>{if(location.pathname!==key||!claudeLive().ready)return;TabStatusIconService.markCompleted();notifyClaude(false,started)})
+        }
+        s.skip=false;s.waiting=false
+      }
+    }
+    if(kind!=='unknown')s.unknownSince=0;
+    s.last=kind;
+    return {route:key,key,busy:live.busy,warning:kind==='error',seenBusy:!!s.began,source:live.code?'claude-code':'claude',phase:kind}
+  }
+  function claudeCancel(e){
+    if(e.isTrusted&&e.target?.closest?.('button[data-testid="code-prompt-stop"],button[data-testid="chat-input-stop"],button[data-testid="stop-button"]')){
+      if(updateClaudeStatus.current)updateClaudeStatus.current.skip=true;
+      if(Toolkit.promptQueue?.isRuntimeEnabled?.())Toolkit.promptQueue.setRuntimeEnabled(false)
+    }
+  }
+
 
   // ===== CORE INFRASTRUCTURE START =====
   const PEICD_UNSAFE_OBJECT_KEYS = new Set(["__proto__", "prototype", "constructor"]);
@@ -3104,8 +3382,7 @@ html[data-peicd-chat-theme-custom="true"] :is(
           return id ? `gemini:${id}` : '';
         }
         if (url.hostname === 'claude.ai') {
-          const id = claudeConversationId(url.pathname);
-          return id ? `claude:${id}` : '';
+          return claudeIdentity(url.pathname);
         }
         const local = url.hostname === 'chatgpt.com' && url.pathname.match(LOCAL_CHAT_PATH);
         if (local) return 'local:' + local[1];
@@ -3752,7 +4029,7 @@ html[data-peicd-chat-theme-custom="true"] :is(
   const TabStatusIconService = (() => {
     const ICON_ID = "peicd-tab-status-favicon";
     const OFFICIAL_ICON_SELECTOR = 'link[rel~="icon"], link[rel="shortcut icon"]';
-    const COLORS = Object.freeze({ green: "#34d399", red: "#ff4d5e", blue: "#38bdf8" });
+    const COLORS = Object.freeze({ waiting:"#ee9a30",unknown:"#929292",green: "#34d399", red: "#ff4d5e", blue: "#38bdf8" });
     const STARTUP_NEUTRAL_SETTLE_MS = 1200;
     const dataUrls = {};
     let nativeState = { route:'', key:'', busy:false, warning:false, seenBusy:false, source:'none' };
@@ -3765,6 +4042,15 @@ html[data-peicd-chat-theme-custom="true"] :is(
     };
     function updateNative() {
       if (readingNative || !document.body) return;
+      if(IS_CLAUDE){
+        readingNative=true;
+        try{
+          if(nativeState.route!==location.pathname)completionUnread=false;
+          nativeState=updateClaudeStatus(claudeLive());
+          if(nativeState.busy||nativeState.warning||nativeState.phase==='waiting')completionUnread=false;
+        }finally{readingNative=false}
+        return;
+      }
       if (!optionalFeatureEnabled('tabStatusIcon') && !NotificationReliabilityService.needsNativeObservation()) {
         nativeState = {route:location.pathname,key:'',busy:false,warning:false,seenBusy:false,source:'disabled'};
         completionUnread = false;
@@ -3776,6 +4062,15 @@ html[data-peicd-chat-theme-custom="true"] :is(
           nativeState = {route:location.pathname,key:'',busy:false,warning:false,seenBusy:false,source:'navigation'};
           completionUnread = false;
         }
+        const gate=chatInterlock();
+        if(gate==='waiting'||gate==='error'){
+          const first=nativeState.phase!==gate;
+          nativeState={route:location.pathname,key:location.pathname,busy:false,warning:gate==='error',seenBusy:false,source:chatSurface(),phase:gate};
+          completionUnread=false;
+          if(first&&gate==='waiting')notifyClaude(true,Date.now());
+          return;
+        }
+        if(nativeState.phase)nativeState.phase='';
         if (WorkTurnDom.isCurrent()) {
           const snapshot = WorkTurnDom.snapshot();
           const busy = snapshot?.busy === true;
@@ -3931,6 +4226,15 @@ html[data-peicd-chat-theme-custom="true"] :is(
     function desiredState() {
       if (!optionalFeatureEnabled("tabStatusIcon")) return "official";
       if (document.readyState !== "complete" || Date.now() < startupNeutralUntil) return completionUnread ? "blue" : "official";
+      if(nativeState.phase==='waiting')return 'waiting';
+      if(nativeState.phase==='error')return 'red';
+      if(IS_CLAUDE){
+
+        if(nativeState.phase==='unknown'&&claudeIdentity(location.pathname))return 'unknown';
+        if(nativeState.warning)return 'red';
+        if(nativeState.busy)return 'green';
+        return completionUnread?'blue':'official'
+      }
       if (nativeState.key && nativeState.warning && (nativeState.busy || nativeState.seenBusy)) return "red";
       if (nativeState.key && nativeState.busy) return "green";
       // 明確完成事件屬於已確認狀態，可保留藍色未讀提示。
@@ -5871,10 +6175,10 @@ html[data-peicd-chat-theme-custom="true"] :is(
     function ids(node) {
       if (!(node instanceof Element)) return [];
       if (IS_CLAUDE) {
-        const turn = node.dataset.turnKey;
-        const index = node.closest('[data-testid="transcript-row"]')?.dataset.index;
-        if (turn) return [`claude:turn:${turn}:${role(node)}`];
-        return index ? [`claude:row:${index}:${role(node)}`] : [];
+        const turn=node.dataset.turnKey,index=node.closest('[data-testid="transcript-row"]')?.dataset.index,roleName=role(node);
+        if(node.id&&!node.id.includes('[REDACTED]'))return ['claude:msg:'+node.id+':'+roleName];
+        if(turn&&turn!=='[REDACTED]')return ['claude:turn:'+turn+':'+roleName+':'+(index??'')];
+        return index!=null?['claude:row:'+index+':'+roleName]:[];
       }
       if (IS_GEMINI) {
         const turn = node.closest('.conversation-container[id]')?.id;
@@ -6673,6 +6977,7 @@ html[data-peicd-chat-theme-custom="true"] :is(
     }
 
     function notificationAnswer() {
+      if(IS_CLAUDE){const nodes=findNativeReadingRoot()?.querySelectorAll(CLAUDE_ASSISTANT_MESSAGE);return nodes?.[nodes.length-1]||null;}
       const turn = latestAssistantTurn(document);
       if (!isLocalChat()) return turn;
       return turn?.querySelector('[data-markdown-text-style="assistant-message"]') || turn;
@@ -7175,7 +7480,7 @@ html[data-peicd-chat-theme-custom="true"] :is(
     }
 
     function ensureRuntimeButton() {
-      if (IS_GEMINI_OR_CLAUDE) { window.PEICD_TOOLKIT?.syncRailCollapsedButtonVisibility(); return null; }
+      if (IS_GEMINI) { window.PEICD_TOOLKIT?.syncRailCollapsedButtonVisibility(); return null; }
       const settings = loadSettings();
       if (!settings.enabled) {
         runtimeButton?.remove();
@@ -7259,6 +7564,7 @@ html[data-peicd-chat-theme-custom="true"] :is(
     }
 
     function shouldNotify(kind, settings = loadSettings()) {
+      if(kind==='done'&&!(platformPrefs().discordWebhook??!IS_CLAUDE))return false;
       if (!settings.enabled || !isRuntimeEnabled() || !validateWebhookUrl(settings.webhookUrl).ok) return false;
       if (kind === "done") return settings.notifyOnDone === true;
       return false;
@@ -7881,6 +8187,7 @@ ${longPreview}`;
     }
     function isRuntimeEnabled() { return ChatAutoMemory.getEffectiveBoolean(FIELD); }
     function shouldNotify(kind, s = loadSettings()) {
+      if(kind==='done'&&!(platformPrefs().telegramNotifications??!IS_CLAUDE))return false;
       return !blocked() && s.enabled && isRuntimeEnabled() && validateCredentials(s).ok
         && (kind === 'done' ? s.notifyOnDone : false);
     }
@@ -7929,7 +8236,7 @@ ${longPreview}`;
       runtimeButton.style.fontWeight = '950';
     }
     function ensureRuntimeButton() {
-      if (IS_GEMINI_OR_CLAUDE) { window.PEICD_TOOLKIT?.syncRailCollapsedButtonVisibility(); return null; }
+      if (IS_GEMINI) { window.PEICD_TOOLKIT?.syncRailCollapsedButtonVisibility(); return null; }
       if (!loadSettings().enabled || blocked()) {
         window.PEICD_TOOLKIT?.adoptedButtons?.delete('telegramToggle');
         runtimeButton?.remove(); runtimeButton = null;
@@ -8167,6 +8474,7 @@ ${longPreview}`;
     }
 
     function shouldNotify(kind) {
+      if(kind==='done'&&platformPrefs().notify===false)return false;
       if (!isRuntimeEnabled()) return false;
       if (kind === "done") return isFeatureEnabled("doneNotify") && isDoneMasterEnabled();
       return false;
@@ -8200,7 +8508,7 @@ ${longPreview}`;
     }
 
     function ensureRuntimeButton() {
-      if (IS_GEMINI_OR_CLAUDE) { window.PEICD_TOOLKIT?.syncRailCollapsedButtonVisibility(); return null; }
+      if (IS_GEMINI) { window.PEICD_TOOLKIT?.syncRailCollapsedButtonVisibility(); return null; }
       const toolkit = window.PEICD_TOOLKIT;
       if (!isMasterEnabled()) {
         if (runtimeButton && toolkit?.adoptedButtons?.get("systemNotificationToggle")?.element === runtimeButton) {
@@ -9013,12 +9321,12 @@ ${longPreview}`;
     function normalizeExperience(value) {
       const experience = String(value || "").toLowerCase();
       if (experience === "chat" || experience === "work") return "web";
-      if (["web","codex","legacy","unknown"].includes(experience)) return experience;
+      if (["web","codex","claude","claudecode","gemini","legacy","unknown"].includes(experience)) return experience;
       return "unknown";
     }
 
     function experienceLabel(experience) {
-      return ({web:"網頁版",codex:"Codex 串流",legacy:"舊版未驗證",unknown:"來源未知"})[normalizeExperience(experience)];
+      return ({claude:"Claude",claudecode:"Claude Code",gemini:"Gemini",web:"網頁版",codex:"Codex 串流",legacy:"舊版未驗證",unknown:"來源未知"})[normalizeExperience(experience)];
     }
 
     function normalizeMode(value) {
@@ -11665,6 +11973,7 @@ ${longPreview}`;
     }
 
     function shouldPlay(kind = "done") {
+      if(kind==='done'&&platformPrefs().notify===false)return false;
       if (!isRuntimeEnabled()) return false;
       if (kind === "done") return isDoneMasterEnabled();
       return isMasterEnabled();
@@ -11699,7 +12008,7 @@ ${longPreview}`;
     }
 
     function ensureRuntimeButton() {
-      if (IS_GEMINI_OR_CLAUDE) { window.PEICD_TOOLKIT?.syncRailCollapsedButtonVisibility(); return null; }
+      if (IS_GEMINI) { window.PEICD_TOOLKIT?.syncRailCollapsedButtonVisibility(); return null; }
       if (!isMasterEnabled()) {
         runtimeButton?.remove();
         runtimeButton = null;
@@ -12057,7 +12366,7 @@ ${longPreview}`;
   }
 
   function getPromptPresetSelectionState(settings, kind = "prefix") {
-    const globalPreset = getGlobalSelectedPromptPreset(settings);
+    const globalPreset=settings?.presets?.find(p=>p.id===platformPrefs()[kind==='suffix'?'promptSuffixDefault':'promptPrefixDefault'])||getGlobalSelectedPromptPreset(settings);
     const field = getPromptPresetMemoryField(kind);
     const rememberedId = String(ChatAutoMemory.getCurrentValue(field, "") || "").trim();
     const rememberedPreset = rememberedId
@@ -12191,6 +12500,7 @@ ${longPreview}`;
 
   const SETTINGS_CONTINUITY_GM_KEYS = Object.freeze([
     TOOLBAR_VISIBILITY_KEY,
+    V3_PROFILE,
     TOOLKIT_RAIL_COLLAPSED_KEY,
     TOOLKIT_RAIL_POSITION_KEY,
     TOOLKIT_SEEDED_KEY,
@@ -13343,11 +13653,13 @@ main [data-projects-rows="true"] [data-project-row="true"][data-peicd-project-ke
     }
     function knownComposer(node) {
       if(!visibleTarget(node) || node.closest(USER_MESSAGE_SELECTOR))return false;
+      if(IS_CLAUDE)return node===claudeEditor();
       return node.matches('#prompt-textarea,textarea[data-testid="prompt-textarea"]')
         || (node.matches('[data-composer-markdown],[contenteditable="true"],[contenteditable="plaintext-only"]') && !!node.closest(MAIN_FORM_SELECTOR))
         || workComposerTarget(node);
     }
     function currentComposer() {
+      if(IS_CLAUDE)return claudeEditor();
       const focused=document.activeElement instanceof Element?document.activeElement.closest(EDITABLE_SELECTOR):null;
       if(focused && knownComposer(focused))return focused;
       for (const selector of ['form[data-chatgpt-composer] [data-composer-markdown]',
@@ -14222,6 +14534,7 @@ html[data-peicd-font-custom="true"] :is(input,textarea)::placeholder {font-famil
       if(document.documentElement.dataset.peicdFontCustom!=='true')document.documentElement.dataset.peicdFontCustom='true';
     }
     function apply(settings=toolkitSettings,options={}) {
+      if(!document.documentElement){requestedSettings=settings;return;}
       requestedSettings=settings;rememberSelectedFaces(settings);applyFontSizes(settings);
       const prefs=normalizeInterfaceFont(settings.interfaceFont),enabled=enabledFor(settings);
       // Changing size or Wi-Fi preview never reloads either selected font.
@@ -14884,7 +15197,7 @@ html[data-peicd-font-custom="true"] :is(input,textarea)::placeholder {font-famil
     }
     return {apply,previewChatSize,settingsBlock,diagnose,scanAvailable,discoverLocal,availability:()=>catalogSnapshot,choices:INTERFACE_FONT_CHOICES,webChoices:INTERFACE_WEB_FONTS,getSettings:()=>normalizeInterfaceFont(toolkitSettings.interfaceFont),webDiagnostics:()=>({status:{...runtimeStatus},inFlight:webJobs.size,loadedFamilies:webAssets.size,source:normalizeInterfaceFont(requestedSettings?.interfaceFont).source})};
   })();
-  InterfaceFontService.apply();
+  if(document.documentElement)InterfaceFontService.apply();
   whenBody(() => InterfaceFontService.apply());
   NavigationObserver.subscribe(() => InterfaceFontService.apply());
   // Remote settings are rendered only by the revision-checked core listener below.
@@ -15647,8 +15960,8 @@ html[data-peicd-chat-theme-custom="true"] :is(
 
   const FEATURE_HELP = Object.freeze({
     promptEditor:'以 Ctrl + G 搬入全文，再按一次回填，不會自動送出。',
-    manualContext:'手動分析完整對話，查看容量警戒與成長；警戒指數不是官方剩餘額度或失敗機率。',
-    rollingUsage:'查看最近 168 小時的本機提問紀錄。',
+    manualContext:'手動分析完整對話，警戒值僅供參考。',
+    rollingUsage:'來自本機提問紀錄，與官方剩餘額度無關。',
     promptPrefix:'送出時，自動在訊息開頭加上指定文字。',
     promptSuffix:'送出時，自動在訊息結尾加上指定文字。',
     promptQueue:'依序送出多段訊息，每次等上一輪回覆完成。',
@@ -15660,7 +15973,7 @@ html[data-peicd-chat-theme-custom="true"] :is(
     splitView:'並排閱讀同一段對話的不同位置。',
     starredReplies:'保存選取文字與對話位置，方便稍後回看。',
     projectSearch:'選擇如何搜尋專案，以及是否使用 Ctrl + P。',
-    toolRailCollapse:'收起右側工具列，留下常用按鈕。',
+    toolRailCollapse:'調整排列、顯示、停靠與收合方式。',
     cleanOutboundLinks:'移除外部連結的追蹤參數，保留實際目的地。',
     chatTheme:'自訂深色與淺色模式下的訊息顏色。',
     forceFont:'為介面、對話和程式碼分別指定字型。',
@@ -16574,7 +16887,7 @@ html[data-peicd-narrow] .pt-panel>header{flex-wrap:nowrap}
       function write(){dirty=true;return save()}
       function updateInfo(){
         const cur=current(),on=ChatAutoMemory.getEffectiveBoolean(key+'Enabled');
-        const msg=cur?(state().hasChatMemory?'此對話':'全域預設')+' · '+groupName(cur.group)+' / '+cur.name:'尚未選用';
+        const msg=cur?(state().hasChatMemory?'此對話':'新對話預設')+' · '+groupName(cur.group)+' / '+cur.name:'尚未選用';
         const status=btn(on?'已啟用':'已停用',()=>{
           const toggle=Toolkit.adoptedButtons.get(key+'Toggle')?.element;
           if(toggle)toggle.click();else ChatAutoMemory.setCurrentValue(key+'Enabled',!on);
@@ -16815,7 +17128,7 @@ html[data-peicd-narrow] .pt-panel>header{flex-wrap:nowrap}
         d.back=null;d.classList.remove('editing');d.classList.toggle('quick',quick);
         name.textContent=(quick?'切換':'管理')+label;foot.replaceChildren();updateInfo();renderRows();
         if(quick){
-          foot.append(btn('恢復全域預設',()=>select('')),btn('管理'+label,()=>{quick=false;render();locate(selected)},'primary','settings'));
+          foot.append(btn('恢復新對話預設',()=>select('')),btn('管理'+label,()=>{quick=false;render();locate(selected)},'primary','settings'));
         }else{
           foot.append(btn('快速切換',()=>{quick=true;render();locate(selected)}),btn('資料夾',()=>folderEdit(null),'','plus'),btn('新增'+label,()=>edit(null,current()?.group||''),'primary','plus'));
           pane.replaceChildren(el('p','pt-empty','點名稱切換目前對話，點鉛筆編輯。'));
@@ -19064,6 +19377,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
     applyStoredRailPosition() {
       const rail = this.rail;
       if (!rail || this.railDragState?.dragging) return;
+      updateSide(v3Prefs().side);
       const stored = this.readStoredRailPosition();
       if (!stored) {
         rail.style.removeProperty("--peicd-toolkit-rail-top");
@@ -19111,23 +19425,25 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
 
       const begin = (event) => {
         if (!event.isPrimary) return;
-        if (rail.hasAttribute("data-pt-overflow")) return;
+        const overflow=rail.hasAttribute("data-pt-overflow");
         if (event.pointerType === "mouse" && event.button !== 0) return;
         if (!(event.target instanceof Element) || !event.target.closest(".peicd-toolkit-button")) return;
         const rect = rail.getBoundingClientRect();
         this.railDragState = {
           pointerId: event.pointerId,
+          startX:event.clientX,side:rail.dataset.ptSide||"right",overflow,
           startY: event.clientY,
           startTop: rect.top - (window.visualViewport?.offsetTop || 0),
           dragging: false,
         };
+        try { event.target.closest('.peicd-toolkit-button').setPointerCapture(event.pointerId); } catch {}
       };
 
       const move = (event) => {
         const state = this.railDragState;
         if (!state || event.pointerId !== state.pointerId) return;
-        const deltaY = event.clientY - state.startY;
-        if (!state.dragging && Math.abs(deltaY) < 5) return;
+        const deltaY = event.clientY - state.startY, dx=event.clientX-state.startX;
+        if(!state.dragging && (state.overflow ? Math.abs(dx)<12 || Math.abs(dx)<Math.abs(deltaY) : Math.hypot(dx,deltaY)<5))return;
         if (!state.dragging) {
           state.dragging = true;
           rail.dataset.peicdRailDragging = "true";
@@ -19135,7 +19451,9 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         }
         event.preventDefault();
         event.stopPropagation();
-        this.applyRailTop(state.startTop + deltaY);
+        if(!state.overflow)this.applyRailTop(state.startTop+deltaY);
+        const middle=(window.visualViewport?.offsetLeft||0)+(window.visualViewport?.width||innerWidth)/2;
+        if(Math.abs(dx)>16&&Math.abs(event.clientX-middle)>12)updateSide(event.clientX<middle?'left':'right');
       };
 
       const finish = (event, cancelled = false) => {
@@ -19148,7 +19466,8 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         if (!wasDragging) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!cancelled) this.persistRailPosition();
+        if(cancelled){updateSide(state.side);this.applyRailTop(state.startTop)}
+        else{if(rail.dataset.ptSide!==state.side)setSide(rail.dataset.ptSide);if(!state.overflow)this.persistRailPosition()}
         this.railDragSuppressClick = true;
         if (this.railDragSuppressTimer) window.clearTimeout(this.railDragSuppressTimer);
         this.railDragSuppressTimer = window.setTimeout(() => {
@@ -19568,7 +19887,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
 
     installPlatformPlaceholders() {
       for (const { key, label, icon } of TOOL_RAIL_COLLAPSIBLE_BUTTON_META) {
-        const supported = Object.keys(SHARED_PLATFORM_FEATURES).some(feature => FEATURE_TOOLBAR_BUTTONS[feature].includes(key));
+        const supported = (IS_CLAUDE&&['discordWebhookToggle','telegramToggle'].includes(key))||Object.keys(SHARED_PLATFORM_FEATURES).some(feature => FEATURE_TOOLBAR_BUTTONS[feature]?.includes(key));
         if (key === 'settings' || supported) continue;
         const button = document.createElement('button');
         button.type = 'button';
@@ -19585,6 +19904,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       const excluded = this.getRailCollapseExcludedButtonKeys();
       const preferences = readToolbarVisibility();
       const userHidden = new Set(Object.entries(FEATURE_TOOLBAR_BUTTONS).filter(([feature]) => preferences[feature] === false).flatMap(([,keys]) => keys));
+      const v3Layout=v3Prefs();
       const disabled = new Set(Object.entries(FEATURE_TOOLBAR_BUTTONS).filter(([feature]) => {
         if (feature === 'telegramNotifications') return TelegramNotificationService.loadSettings().enabled !== true;
         if (feature === 'discordWebhook') return DiscordWebhookService.loadSettings().enabled !== true;
@@ -19603,7 +19923,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
           || (key === 'toolRailCollapse' && !isFeatureEnabled('toolRailCollapse'))
           || (key === 'toolRailFullCollapse' && !this.isRailFullCollapseAvailable());
         EfficiencyService.setAttribute(button, 'data-peicd-feature-hidden', hiddenByFeature ? 'true' : 'false');
-        EfficiencyService.setAttribute(button, 'data-peicd-user-hidden', userHidden.has(key) ? 'true' : 'false');
+        EfficiencyService.setAttribute(button, 'data-peicd-user-hidden', (['toolRailCollapse','toolRailFullCollapse'].includes(key)?userHidden.has(key):railHidden(key,v3Layout,preferences)) ? 'true' : 'false');
         const shouldHide = !!collapsed && key !== "toolRailCollapse" && key !== "toolRailFullCollapse" && !excluded.has(key);
         button.classList.toggle("peicd-toolkit-collapsed-hidden", shouldHide);
       }
@@ -19706,14 +20026,15 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
     sortToolButtons() {
       const stack = this.stack;
       if (!stack) return;
+      const order=railOrder();
       const ordered = Array.from(stack.children).sort((a, b) => {
-        const ai = TOOL_BUTTON_ORDER.indexOf(a.dataset.peicdToolButton || "");
-        const bi = TOOL_BUTTON_ORDER.indexOf(b.dataset.peicdToolButton || "");
-        const ao = ai === -1 ? TOOL_BUTTON_ORDER.length : ai;
-        const bo = bi === -1 ? TOOL_BUTTON_ORDER.length : bi;
+        const ai = order.indexOf(a.dataset.peicdToolButton || "");
+        const bi = order.indexOf(b.dataset.peicdToolButton || "");
+        const ao = ai === -1 ? order.length : ai;
+        const bo = bi === -1 ? order.length : bi;
         return ao - bo;
       });
-      for (const child of ordered) stack.appendChild(child);
+      if(ordered.some((el,i)=>el!==stack.children[i]))for(const child of ordered)stack.appendChild(child);
     },
 
     applyButtonSize() {
@@ -19806,7 +20127,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
 
     isSettingsReloadSafe() {
       // Keep drafts and active responses intact when Claude's reload safety is unknown.
-      if (IS_CLAUDE) return false;
+      if(IS_CLAUDE){const live=claudeLive();return !!live.input&&live.ready&&!ctext(live.input)&&!live.input.matches('[data-has-attachments="true"]')&&!document.getElementById('peicd-prompt-editor')}
       if (IS_GEMINI) {
         return !this.hasUnsentComposerText()
           && !Array.from(document.querySelectorAll(GEMINI_INPUT_AREA)).some(area => area.querySelector(
@@ -19938,7 +20259,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         ["reading","閱讀與導覽"], ["notifications","通知"], ["data","資料與管理"],
       ];
       const aliases = {
-        toolRailCollapse:'右側 按鈕 大小 隱藏 側邊 工具列 收合 快捷鍵',
+        toolRailCollapse:'右側 按鈕 大小 隱藏 排序 左右 停靠 側邊 工具列 收合 快捷鍵',
         forceFont:'字體 字型 大小 字重 行距 輪盤 font', chatTheme:'主題 深色 淺色 背景 顏色 配色',
         promptPrefix:'前置詞 開頭 開場 資料夾 分組 指令 prefix', promptSuffix:'後置詞 結尾 資料夾 分組 指令 suffix',
         promptQueue:'佇列 隊列 排隊 排程 批次 自動送出 冷卻 queue', promptEditor:'草稿 救援 恢復 暫存 編輯 ctrl+g',
@@ -19947,7 +20268,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         starredReplies:'書籤 星號 收藏', splitView:'分割 雙欄 對照', cleanOutboundLinks:'網址 連結 utm',
         doneNotify:'完成 音效 音量 聲音 提醒 系統 推播 coin 鈴聲', discordWebhook:'discord dc webhook 傳送',
         telegramNotifications:'telegram tg 機器人 bot', tabStatusIcon:'綠燈 藍燈 圖示 favicon 分頁',
-        manualContext:'容量 上下文 token 剩餘', rollingUsage:'用量 統計 提問次數 額度 網頁版 codex 串流',
+        manualContext:'容量 上下文 token 剩餘', rollingUsage:'用量 統計 Claude 各平台 趨勢 提問次數 額度 網頁版 codex 串流',
         dataTools:'備份 匯入 匯出 匯出設定 還原 重設 txt 文字 原始節點 剪貼簿 清除', exportPdfOptions:'pdf 列印 下載',
         chatAutoMemoryReset:'對話 偏好 記憶 重設'
       };
@@ -19964,7 +20285,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         ["splitView", "分割閱讀", "reading", ["splitView", "splitViewMode"]],
         ["starredReplies", "文字書籤", "reading", ["starredReplies"]],
         ["projectSearch", "搜尋專案", "reading", ["projectSearch", "projectSearchSidebarButtonVisible", "projectSearchMode", "projectSearchOfficialOpenMode", "projectSearchCtrlPEnabled"]],
-        ["toolRailCollapse", "工具列收合", "appearance", ["toolRailCollapse", "toolRailFullCollapse", "toolRailCollapseCurrent", "toolRailCollapseDefault", "toolRailCollapseMemory", "buttonSize", "railInteraction"]],
+        ["toolRailCollapse", "工具列設定", "appearance", ["toolRailCollapse", "toolRailFullCollapse", "toolRailCollapseCurrent", "toolRailCollapseDefault", "toolRailCollapseMemory", "buttonSize", "railInteraction"]],
         ["cleanOutboundLinks", "連結清理", "reading", ["cleanOutboundLinks"]],
         ["chatTheme", "訊息配色", "appearance", ["chatTheme"]],
         ["forceFont", "介面字型", "appearance", ["forceFont", "interfaceFont"]],
@@ -19977,7 +20298,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         ["exportPdfOptions", "PDF 匯出", "data", ["exportPdfOptions"]],
         ["dataTools", "匯出與備份", "data", ["dataTools", "realtimeActivityRawExport"]],
         ["chatAutoMemoryReset", "聊天偏好", "data", ["chatAutoMemoryReset"]],
-        ["geminiFeatures", `${SECONDARY_PLATFORM_NAME} 可用功能`, "appearance", ["geminiFeatures"]],
+        ["geminiFeatures", IS_CLAUDE?v3Name()+' 可用功能':'Gemini 可用功能', "appearance", ["geminiFeatures"]],
       ].map(([id, title, category, keys]) => ({ id, title, category, keys }));
       const specByKey = new Map(specs.flatMap((spec) => spec.keys.map((key) => [key, spec])));
       const nativeMaster = new Set(FEATURE_META.map((feature) => feature.key));
@@ -20081,8 +20402,9 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         const copy = document.createElement('div'); copy.className='peicd-feature-copy';
         const help=document.createElement('p');help.className='peicd-feature-help';help.id=`peicd-feature-help-${spec.id}`;
         help.textContent = spec.id === 'geminiFeatures'
-          ? '查看哪些工具也能在 ' + SECONDARY_PLATFORM_NAME + ' 使用。'
+          ? '查看哪些工具也能在 ' + (IS_CLAUDE?v3Name():SECONDARY_PLATFORM_NAME) + ' 使用。'
           : (FEATURE_HELP[spec.id] || settingHelpFor(spec.title));
+        if(IS_CLAUDE&&spec.id==='manualContext')help.textContent='手動統計目前載入的文字，不含未載入的歷史片段。';
         if (IS_GEMINI_OR_CLAUDE && SHARED_PLATFORM_READING_TOOLS.has(spec.id)) {
           help.textContent = spec.id === 'toc'
             ? `主開關控制 ChatGPT 的對話目錄。${SECONDARY_PLATFORM_NAME} 預設提供對話目錄，按鈕由下方的工具列顯示設定控制。`
@@ -20104,6 +20426,9 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
           input.dataset.peicdToolbarVisibility = spec.id;
           input.addEventListener('change', (event) => {
             event.stopPropagation(); const prefs = readToolbarVisibility(); prefs[spec.id] = input.checked;
+            const hidden={...v3Prefs().hidden};
+            for(const key of FEATURE_TOOLBAR_BUTTONS[spec.id]||[])delete hidden[key];
+            v3Save({hidden});
             gmSet(TOOLBAR_VISIBILITY_KEY, prefs); Toolkit.syncRailCollapsedButtonVisibility();
           });
           const copy=document.createElement('div');copy.className='peicd-toolkit-setting-copy';
@@ -20147,14 +20472,14 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
             if (key === 'toolRailCollapse') {
               const caption = document.createElement('div');
               caption.className = 'peicd-rail-explanation';
-              caption.textContent = '收合時保留的按鈕';
+              caption.textContent='按鈕排序與顯示';
               const hint = document.createElement('small');
-              hint.textContent = '勾選的工具會留在右側。';
+              hint.textContent='調整顯示順序和收合時保留的按鈕。';
               caption.appendChild(hint);
               aux.appendChild(caption);
             }
             for (const node of extra) aux.appendChild(node);
-            card.detail.appendChild(aux);
+            if(key==='toolRailCollapse')card.detail.prepend(aux,railControls());else card.detail.appendChild(aux);
           }
         }
         if (key !== 'starredReplies') { holder.hidden = true; holder.classList.add("peicd-master-source-row"); }
@@ -20227,7 +20552,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       };
       // Detail groups contain real controls only. No extra home dashboard / counters / duplicate jumps.
       const denseSpecs = {
-        exportPdfOptions: [["頁面",/紙張|方向|外觀|字級/],["內容",/思考|工作過程|訊息時間|網址|匯出時間|間距|換行/],["匯出",/.*/]],
+        exportPdfOptions: [["頁面",/紙張|方向|PDF 外觀|字級/],["內容",/思考|工作過程|訊息時間|網址|匯出時間|間距|換行|附件/],["匯出",/.*/]],
         telegramNotifications: [["連線",/^Bot API|^Group ID/],["聊天偏好",/^目前聊天|^新聊天/],["通知內容",/^生成完成|^包含對話連結|^附加回覆預覽/],["測試",/.*/]],
         discordWebhook: [["連線",/Webhook URL|顯示名稱|頭像/],["聊天偏好",/目前聊天|新聊天/],["通知內容",/傳送事件|對話連結|回覆預覽/],["測試",/.*/]],
       };
@@ -20237,7 +20562,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         if (candidates.length < 4) return;
         const groups = new Map();
         for (const child of candidates) {
-          const def = defs.find(([,re]) => re.test(clean(child.textContent))) || defs.at(-1);
+          const def = key==='exportPdfOptions'&&child.querySelector('button')?defs.at(-1):defs.find(([,re]) => re.test(clean(child.textContent))) || defs.at(-1);
           if (!groups.has(def[0])) {
             const details = document.createElement('details'); details.className = 'peicd-feature-subgroup';
             const summary = document.createElement('summary'); summary.textContent = def[0]; details.appendChild(summary);
@@ -20361,6 +20686,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       };
       for (const child of oldChildren) addRoot(child);
       arrange();
+      for(const card of cards.values())profileOptions(card.el);
       const observer = new MutationObserver((records) => {
         if(records.some(record=>record.target===body || Array.from(record.addedNodes).some(n=>n.nodeType===1 && (n.matches?.('.peicd-toolkit-setting-row')||n.querySelector?.('.peicd-toolkit-setting-row')))))arrange();
       }); observer.observe(body,{childList:true,subtree:true});
@@ -20473,7 +20799,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       saveChip.className = "peicd-toolkit-settings-save-chip";
       saveChip.dataset.state = "saved";
       saveChip.textContent = "已自動儲存";
-      headActions.append(saveChip, close);
+      headActions.append(v3Node('span','ptv-platform-label',v3Name()),saveChip,v3ThemeSwitch(),close);
       head.append(heading, headActions);
 
       const body = document.createElement("div");
@@ -20502,8 +20828,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
           const excludeBtn = document.createElement("button");
           excludeBtn.type = "button";
           excludeBtn.className = "peicd-toolkit-icon-btn";
-          excludeBtn.textContent = "設定排除";
-          excludeBtn.title = "設定哪些右側按鈕在收合時仍保留顯示";
+          excludeBtn.textContent="管理按鈕";excludeBtn.title="按鈕排序與顯示";
           excludeBtn.addEventListener("click", () => {
             this.openToolRailCollapseExcludeSettings(draft, () => {
               dirtySettingKeys.add("toolRailCollapse");
@@ -20722,7 +21047,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         "直接控制目前分頁，不讀取舊每聊天開關或移轉 held；同分頁切換聊天／重新整理會保留，其他分頁獨立。",
         queueCurrentTabCheckbox
       );
-      queueCurrentTabCheckbox.disabled = IS_GEMINI_OR_CLAUDE;
+      queueCurrentTabCheckbox.disabled = IS_GEMINI;
       queueCurrentTabCheckbox.addEventListener("change", () => {
         queueCurrentTabCheckbox.checked = requestPromptQueueTabRuntimeEnabled(queueCurrentTabCheckbox.checked, "settings-queue-current-tab");
       });
@@ -20787,7 +21112,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       rollingQuestionTitle.textContent = "滾動式提問次數（本機觀察）";
       const rollingQuestionNote = document.createElement("div");
       rollingQuestionNote.className = "peicd-toolkit-mini-note";
-      rollingQuestionNote.textContent = "統計近 168 小時這台瀏覽器觀察到的提問。網頁版與 Codex 串流分開計算，無法推算官方剩餘額度。";
+      rollingQuestionNote.textContent="只計算這台瀏覽器觀察到的提問，不代表官方額度。";
       const rollingQuestionSummary = document.createElement("div");
       rollingQuestionSummary.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));gap:8px;padding:10px 14px;";
       const rollingQuestionDaily = document.createElement("div");
@@ -20796,7 +21121,9 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       rollingQuestionRecent.style.cssText = "display:grid;gap:6px;max-height:260px;overflow:auto;margin:0 14px 10px;padding:8px;border:1px solid var(--peicd-mono-g4);border-radius:8px;background:var(--peicd-mono-g0);";
       const rollingQuestionActions = document.createElement("div");
       rollingQuestionActions.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;padding:0 14px 14px;";
-      rollingQuestionBlock.append(rollingQuestionTitle, rollingQuestionNote, rollingQuestionSummary, rollingQuestionDaily, rollingQuestionRecent, rollingQuestionActions);
+      const trends=v3Graph(),archive=v3Node('details','ptv-old');
+      archive.append(v3Node('summary','','近 168 小時明細與歷史峰值'),rollingQuestionSummary,rollingQuestionDaily,rollingQuestionRecent);
+      rollingQuestionBlock.append(rollingQuestionTitle,rollingQuestionNote,trends,archive,rollingQuestionActions);
 
       const makeRollingButton = (text, handler, titleText = "") => {
         const button = document.createElement("button");
@@ -20832,6 +21159,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
         if (!rollingQuestionBlock.isConnected) return;
         const containingSection = rollingQuestionBlock.closest(".peicd-toolkit-settings-section");
         if (containingSection?.hidden || rollingQuestionBlock.closest(".peicd-feature-card")?.hidden) return;
+        trends.update();
         const stats = RollingQuestionCounter.getStats();
         rollingQuestionSummary.replaceChildren();
         addRollingCard("網頁版合計", stats.totals.total, "近 168 小時的提問");
@@ -21028,7 +21356,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       updateNotifyRuntimeNote();
       notifyRuntimeCopy.appendChild(notifyRuntimeNote);
       const notifyRuntimeCheckbox = createBooleanStateSelect("目前聊天允許系統通知", SystemNotificationRuntimeService.isRuntimeEnabled());
-      notifyRuntimeCheckbox.disabled = IS_GEMINI_OR_CLAUDE;
+      notifyRuntimeCheckbox.disabled = IS_GEMINI;
       notifyRuntimeCheckbox.addEventListener("change", () => {
         SystemNotificationRuntimeService.setRuntimeEnabled(notifyRuntimeCheckbox.checked, { reason: "settings-current-chat" });
       });
@@ -21129,7 +21457,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       coinRuntimeNote.textContent = "等同右側工具列的「音」按鈕；此聊天會自動記住選擇，控制生成完成的音效。";
       coinRuntimeCopy.appendChild(coinRuntimeNote);
       const coinRuntimeCheckbox = createBooleanStateSelect("目前聊天允許 coin 音效", CoinSoundRuntimeService.isRuntimeEnabled());
-      coinRuntimeCheckbox.disabled = IS_GEMINI_OR_CLAUDE;
+      coinRuntimeCheckbox.disabled = IS_GEMINI;
       coinRuntimeCheckbox.addEventListener("change", () => {
         CoinSoundRuntimeService.setRuntimeEnabled(coinRuntimeCheckbox.checked, { reason: "settings-current-chat" });
       });
@@ -21368,7 +21696,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       sizeRow.className = "peicd-toolkit-setting-row";
       sizeRow.dataset.peicdSettingKey = "buttonSize";
       const sizeLabel = document.createElement("div");
-      sizeLabel.textContent = "右側按鈕大小";
+      sizeLabel.textContent = "工具列按鈕大小";
       const sizeControl = document.createElement("div");
       sizeControl.className = "peicd-toolkit-size-control";
       const range = document.createElement("input");
@@ -21452,7 +21780,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
 
       appendPdfSelect("紙張大小", "pageSize", [["a4", "A4"], ["letter", "Letter"]]);
       appendPdfSelect("頁面方向", "orientation", [["portrait", "直向"], ["landscape", "橫向"]]);
-      appendPdfSelect("PDF 外觀", "theme", [["light", "淺色 ChatGPT"], ["dark", "深色 ChatGPT"]]);
+      appendPdfSelect("PDF 外觀", "theme", [["light", "淺色"], ["dark", "深色"]]);
 
       const pdfFontRow = document.createElement("div");
       pdfFontRow.className = "peicd-toolkit-setting-row";
@@ -21477,10 +21805,12 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       pdfFontRow.append(pdfFontCopy, pdfFontControls);
       pdfExportBlock.appendChild(pdfFontRow);
 
+      if(!IS_CLAUDE){
       appendPdfCheckbox("顯示思考摘要", "收錄 ChatGPT 畫面可見／可展開的處理時間與思考摘要；不匯出隱藏 analysis、raw reasoning 或內部 chain-of-thought。", "includeThinking");
       appendPdfCheckbox("顯示工作過程", "收錄 Agent 畫面可見的進度說明、搜尋、讀檔、工具步驟等；不匯出原始工具 JSON／參數。", "includeWorkProcess");
       appendPdfCheckbox("包含使用者圖片與附件", "匯出前會嘗試載入使用者傳送的圖片，並從主線資料補回未渲染的圖片／附件。圖片無法取得時會留下明確占位，不再靜默消失。", "includeUserMedia");
       appendPdfCheckbox("顯示訊息時間", "API 有提供時間時，顯示於每段 Prompt／Response 上方。", "includeTimestamps");
+      }
       appendPdfCheckbox("顯示原始對話網址", "在 PDF 首頁資訊區加入目前對話網址。", "includeSourceUrl");
       appendPdfCheckbox("顯示匯出時間", "在 PDF 首頁資訊區加入本機匯出時間。", "includeExportTime");
       appendPdfCheckbox("緊湊間距", "縮小訊息卡片間距，適合很長的技術對話。", "compactSpacing");
@@ -21491,15 +21821,15 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       const pdfActionCopy = document.createElement("div");
       pdfActionCopy.style.cssText = "display:grid;gap:3px;min-width:0;";
       const pdfActionTitle = document.createElement("strong");
-      pdfActionTitle.textContent = "建立 ChatGPT 對話版 PDF";
+      pdfActionTitle.textContent = IS_CLAUDE?"建立已載入的 Claude 對話 PDF":"建立 ChatGPT 對話版 PDF";
       const pdfActionNote = document.createElement("span");
       pdfActionNote.className = "peicd-toolkit-mini-note";
-      pdfActionNote.textContent = "按下後會開啟仿 ChatGPT 對話的新分頁並叫出列印視窗。思考與工作過程只收錄畫面可見／明確可見摘要；深色外觀請在 Chrome／Edge 列印設定開啟「背景圖形」。";
+      pdfActionNote.textContent = IS_CLAUDE?"在列印視窗選擇「另存為 PDF」。只包含目前載入的文字，沒有歷史附件。":"按下後會開啟列印視窗。深色外觀請在 Chrome／Edge 列印設定開啟「背景圖形」。";
       pdfActionCopy.append(pdfActionTitle, pdfActionNote);
       const exportPdfBtn = document.createElement("button");
       exportPdfBtn.type = "button";
       exportPdfBtn.className = "peicd-toolkit-icon-btn";
-      exportPdfBtn.textContent = "匯出成 PDF";
+      exportPdfBtn.textContent = IS_CLAUDE?'匯出已載入 PDF':'匯出成 PDF';
       exportPdfBtn.addEventListener("click", () => {
         pdfExportDraft.fontSize = clampRealtimeInteger(pdfFontInput.value, 9, 16, PDF_EXPORT_DEFAULT_SETTINGS.fontSize);
         if (typeof this.exportCurrentConversationPdf === "function") {
@@ -21530,6 +21860,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       const dataToolsNote = document.createElement("span");
       dataToolsNote.className = "peicd-toolkit-mini-note";
       dataToolsNote.textContent = "完整備份含私人 Webhook、Prompt、聊天偏好、書籤與本機紀錄。檔案為未加密 JSON，請只保存在自己的裝置。";
+      if(IS_CLAUDE)dataToolsNote.textContent='TXT 與 PDF 只匯出目前已載入的文字，虛擬清單以外的內容不在檔案內。'+dataToolsNote.textContent;
       dataToolsHead.dataset.peicdEssentialNote="true";
       dataToolsHead.append(dataToolsTitle, dataToolsNote);
       const dataActions = document.createElement("div");
@@ -21575,8 +21906,8 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       exportTxtBtn.type = "button";
       exportTxtBtn.className = "peicd-toolkit-data-action-button";
       exportTxtBtn.dataset.peicdDataAction = "txt";
-      exportTxtBtn.textContent = "匯出完整 TXT";
-      exportTxtBtn.title = "匯出目前對話的完整對話紀錄成 TXT";
+      exportTxtBtn.textContent = IS_CLAUDE?'匯出已載入 TXT':'匯出完整 TXT';
+      exportTxtBtn.title = IS_CLAUDE?'僅包含目前載入的對話內容':'匯出目前對話的完整對話紀錄成 TXT';
       exportTxtBtn.addEventListener("click", () => {
         if (typeof this.exportCurrentConversationTxt === "function") void this.exportCurrentConversationTxt(exportTxtBtn, { requestSource: SETTINGS_TXT });
         else this.setStatus("匯出 TXT 功能尚未載入，請稍後再試。");
@@ -21710,6 +22041,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       modal.append(head, body);
       backdrop.appendChild(modal);
       document.body.appendChild(backdrop);
+      applyV3Theme();
       this.enhanceSettingsModal(modal, body, backdrop, dismiss, {
         draft,
         pdfExportDraft,
@@ -21748,7 +22080,7 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
       head.className = "peicd-toolkit-settings-head";
       const title = document.createElement("div");
       title.className = "peicd-toolkit-settings-title";
-      title.textContent = "收合後保留的按鈕";
+      title.textContent="按鈕排序與顯示";
       const close = document.createElement("button");
       close.type = "button";
       close.className = "peicd-toolkit-icon-btn";
@@ -21761,102 +22093,92 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
 
       const note = document.createElement("div");
       note.className = "peicd-toolkit-mini-note";
-      note.textContent = "勾選保留；未勾選收納。";
-      body.appendChild(note);
 
-      const list = document.createElement("div");
-      list.style.cssText = "display:grid;gap:6px;margin-top:10px;border:1px solid rgba(114,227,253,.16);border-radius:8px;padding:8px;background:rgba(255,255,255,.025);";
-      const syncDraft = () => {
-        collapseDraft.excludedButtons = normalizeToolRailExcludedButtons(Array.from(excluded));
-        collapseDraft.configured = true;
-        collapseDraft.updatedAt = Date.now();
+      note.textContent='拖曳左側把手，或按箭頭調整順序。停用的功能需先在設定中開啟。';
+      const header=v3Node('div','v3-order-row v3-order-head');
+      for(const text of ['','按鈕','顯示','收合保留','順序'])header.append(v3Node('span','',text));
+      const list=v3Node('div','v3-order-list'), layout=v3Prefs();
+      let order=railOrder(),hidden={...layout.hidden};
+      const labels=new Map(TOOL_RAIL_COLLAPSIBLE_BUTTON_META.map(x=>[x.key,x.label]));
+      labels.set('toolRailCollapse','收合／展開');labels.set('toolRailFullCollapse','完全收合');
+      const apply=()=>{
+        v3Save({order,hidden});
+        this.sortToolButtons();
+        this.syncRailCollapsedButtonVisibility();
+        this.applyStoredRailPosition();
       };
-      const commitDraft = () => {
-        syncDraft();
-        for (const row of list.querySelectorAll('[data-peicd-exclusion-key]')) {
-          const checked = excluded.has(row.dataset.peicdExclusionKey);
-          row.dataset.kept = checked ? "true" : "false";
-          row.querySelector('.peicd-exclusion-state').textContent = checked ? "保留" : "收納";
-        }
-        if (useDraft) {
-          targetSettings.toolRailCollapse = mergeToolRailCollapseSettings(collapseDraft);
-          if (typeof onSave === "function") onSave();
-        } else {
-          saveToolkitSettings({ ...toolkitSettings, toolRailCollapse: collapseDraft });
-          this.syncRailCollapsedButtonVisibility(this.isRailCollapsed());
-        }
-        this.setStatus(collapseDraft.excludedButtons.length
-          ? `已自動儲存：收合時保留 ${collapseDraft.excludedButtons.length} 個右側按鈕。`
-          : "已自動儲存：收合時只保留伸縮按鈕。");
-      };
-
-      for (const item of TOOL_RAIL_COLLAPSIBLE_BUTTON_META) {
-        const row = document.createElement("label");
-        row.className = "peicd-toolkit-setting-row peicd-exclusion-row";
-        row.dataset.peicdExclusionKey = item.key;
-        row.dataset.kept = excluded.has(item.key) ? "true" : "false";
-        row.style.cssText = "margin:0;padding:8px 2px;cursor:pointer;";
-        const left = document.createElement("span");
-        left.style.cssText = "display:inline-flex;align-items:center;gap:10px;min-width:0;";
-        const checkbox = document.createElement("input");
-        checkbox.type = "checkbox";
-        checkbox.checked = excluded.has(item.key);
-        checkbox.addEventListener("change", () => {
-          if (checkbox.checked) excluded.add(item.key);
-          else excluded.delete(item.key);
-          commitDraft();
-        });
-        const labelText = document.createElement("span");
-        labelText.textContent = item.label;
-        checkbox.setAttribute("aria-label", `${item.label}：收合後保留`);
-        const checkWrap = document.createElement("span");
-        checkWrap.className = "peicd-exclusion-check";
-        const visual = document.createElement("span");
-        visual.className = "peicd-exclusion-check-visual";
-        visual.setAttribute("aria-hidden", "true");
-        checkWrap.append(checkbox, visual);
-        left.append(checkWrap, labelText);
-        const badge = document.createElement("span");
-        badge.className = "peicd-toolkit-setting-icon";
-        badge.textContent = item.icon || item.key;
-        const stateText = document.createElement("span");
-        stateText.className = "peicd-exclusion-state";
-        stateText.textContent = checkbox.checked ? "保留" : "收納";
-        const right = document.createElement("span");
-        right.className = "peicd-exclusion-right";
-        right.append(stateText, badge);
-        row.append(left, right);
-        list.appendChild(row);
+      function commitKeep(){
+        collapseDraft.excludedButtons=normalizeToolRailExcludedButtons([...excluded]);
+        collapseDraft.updatedAt=Date.now();collapseDraft.configured=true;
+        if(useDraft){targetSettings.toolRailCollapse=mergeToolRailCollapseSettings(collapseDraft);onSave?.()}
+        else saveToolkitSettings({...toolkitSettings,toolRailCollapse:collapseDraft});
+        Toolkit.syncRailCollapsedButtonVisibility();
       }
-      body.appendChild(list);
+      function reorder(key,to,focus){
+        const from=order.indexOf(key);
+        if(from<0||to<0||to>=order.length||from===to)return;
+        order.splice(from,1);order.splice(to,0,key);
+        apply();paint();
+        const row=list.children[to];row.scrollIntoView({block:'nearest'});
+        if(focus)(row.querySelector('button.'+focus+':enabled')||row.querySelector('button:enabled'))?.focus({preventScroll:true});
+      }
+      const check=(label,checked,callback)=>{
+        const area=v3Node('label','v3-checkbox'),box=v3Node('input');box.type='checkbox';box.checked=checked;box.setAttribute('aria-label',label);
+        box.addEventListener('change',()=>callback(box.checked));area.append(box);return area
+      };
+      function paint(){
+        const frag=document.createDocumentFragment(),groups=readToolbarVisibility();
+        order.forEach((key,i)=>{
+          const row=v3Node('div','v3-order-row'), title=labels.get(key)||key;
+          row.dataset.buttonKey=key;
+          const grip=v3Node('span','v3-grip','⠿');grip.title='拖曳 '+title;
+          const actions=v3Node('div','v3-order-steps');
+          for(const [sign,label,cls] of [[-1,'上移','raise'],[1,'下移','lower']]){
+            const b=v3Button(sign<0?'↑':'↓',()=>reorder(key,i+sign,cls),cls);
+            b.disabled=i+sign<0||i+sign===order.length;
+            b.setAttribute('aria-label',title+' '+label);actions.append(b)
+          }
+          const fixed=key==='settings'||!TOOL_RAIL_COLLAPSIBLE_BUTTON_KEYS.has(key);
+          const show=fixed?v3Node('span','v3-fixed','固定'):check(title+' 顯示',!railHidden(key,{hidden},groups),on=>{
+            hidden[key]=!on;apply()
+          });
+          const keep=TOOL_RAIL_COLLAPSIBLE_BUTTON_KEYS.has(key)?check(title+' 收合時保留',excluded.has(key),on=>{
+            if(on){excluded.add(key);hidden[key]=false;apply()}else excluded.delete(key);
+            commitKeep();paint()
+          }):v3Node('span','v3-fixed','—');
+          let drag=null;
+          grip.onpointerdown=e=>{
+            if(!e.isPrimary||e.button!==0)return;
+            e.preventDefault();grip.setPointerCapture(e.pointerId);
+            drag={id:e.pointerId,to:i};row.dataset.drag='true'
+          };
+          grip.onpointermove=e=>{
+            if(!drag||drag.id!==e.pointerId)return;
+            const rect=body.getBoundingClientRect();if(e.clientY<rect.top+42)body.scrollTop-=16;else if(e.clientY>rect.bottom-42)body.scrollTop+=16;
+            for(const [j,node] of Array.from(list.children).entries()){
+              const r=node.getBoundingClientRect();if(e.clientY>=r.top&&e.clientY<r.bottom)drag.to=j;
+            }
+            Array.from(list.children).forEach((n,j)=>n.toggleAttribute('data-target',j===drag.to&&drag.to!==i))
+          };
+          grip.onpointerup=grip.onpointercancel=grip.onlostpointercapture=e=>{
+            if(!drag||e.pointerId!==drag.id)return;
+            const to=drag.to;drag=null;delete row.dataset.drag;
+            for(const el of list.children)el.removeAttribute('data-target');
+            if(e.type==='pointerup')reorder(key,to)
+          };
+          row.append(grip,v3Node('span','v3-btnname',title),show,keep,actions);
+          frag.append(row)
+        });
+        list.replaceChildren(frag)
+      }
+      body.append(note,header,list);
+      const actions=v3Node('div','peicd-toolkit-actions v3-steps');
+      actions.append(v3Button('還原預設排列',()=>{order=TOOL_BUTTON_ORDER.slice();apply();paint()}),
+        v3Button('全部收納',()=>{excluded.clear();collapseDraft.deferredExcludedButtons=[];commitKeep();paint()}),
+        v3Button('全部保留',()=>{for(const key of TOOL_RAIL_COLLAPSIBLE_BUTTON_KEYS)excluded.add(key);commitKeep();paint()}),
+        v3Button('完成',()=>backdrop.remove(),'primary'));
+      body.append(actions);paint();
 
-      const actions = document.createElement("div");
-      actions.className = "peicd-toolkit-actions";
-      const clearBtn = document.createElement("button");
-      clearBtn.type = "button";
-      clearBtn.textContent = "全部收納";
-      clearBtn.addEventListener("click", () => {
-        excluded.clear();
-        collapseDraft.deferredExcludedButtons = [];
-        for (const input of Array.from(list.querySelectorAll('input[type="checkbox"]'))) input.checked = false;
-        commitDraft();
-      });
-      const keepAllBtn = document.createElement("button");
-      keepAllBtn.type = "button";
-      keepAllBtn.textContent = "全部保留";
-      keepAllBtn.addEventListener("click", () => {
-        excluded.clear();
-        for (const item of TOOL_RAIL_COLLAPSIBLE_BUTTON_META) excluded.add(item.key);
-        for (const input of Array.from(list.querySelectorAll('input[type="checkbox"]'))) input.checked = true;
-        commitDraft();
-      });
-      const doneBtn = document.createElement("button");
-      doneBtn.type = "button";
-      doneBtn.className = "primary";
-      doneBtn.textContent = "完成";
-      doneBtn.addEventListener("click", () => backdrop.remove());
-      actions.append(clearBtn, keepAllBtn, doneBtn);
-      body.appendChild(actions);
 
       modal.append(head, body);
       backdrop.appendChild(modal);
@@ -21924,7 +22246,121 @@ html:is(.dark,[data-theme="dark"]) :is(#peicd-gpt-toolkit-settings-modal, #peicd
     },
   };
 
+  function applyV3Theme(){
+    if(!document.documentElement)return;
+    const saved=v3Prefs().theme;
+    const light=saved==='light'||(saved!=='dark'&&matchMedia('(prefers-color-scheme:light)').matches);
+    document.documentElement.dataset.ptEditorial=light?'light':'dark';
+    const theme=document.getElementById('ptv-theme');
+    if(theme){
+      const label=light?'切換深色':'切換淺色';
+      theme.setAttribute('aria-label',label);theme.title=label;
+      const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('width','18');svg.setAttribute('height','18');svg.setAttribute('viewBox','0 0 24 24');
+      const path=document.createElementNS(svg.namespaceURI,'path');
+      path.setAttribute('d',light?'M20.8 14A9 9 0 0 1 10 3.1 9.25 9.25 0 1 0 20.8 14Z':'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5 M17 12a5 5 0 1 0-10 0 5 5 0 1 0 10 0');
+      path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','1.7');svg.append(path);theme.replaceChildren(svg)
+    }
+  }
+  function v3ThemeSwitch(){
+    const b=v3Button('外觀',()=>{
+      const next=document.documentElement.dataset.ptEditorial==='light'?'dark':'light';
+      v3Save({theme:next});applyV3Theme()
+    },'peicd-toolkit-icon-btn');
+    b.id='ptv-theme';return b
+  }
+  function profileSwitch(label,field,initial){
+    const row=v3Node('label','ptv-field'),input=v3Node('input');
+    input.type='checkbox';input.checked=platformPrefs()[field]??initial;
+    input.addEventListener('change',()=>setPlatformPrefs({[field]:input.checked}));
+    row.append(v3Node('span','',label),input);return row;
+  }
+  function profileOptions(card){
+    const k=card.dataset.peicdFeatureId,detail=card.querySelector('.peicd-feature-detail');
+    if(!detail||detail.querySelector('.ptv-field')||IS_GEMINI&&!['promptPrefix'].includes(k))return;
+    if(k==='promptPrefix'||k==='promptSuffix'){
+      const s=toolkitSettings[k],name=k==='promptPrefix'?'前綴':'後綴',field=k+'Default';
+      if(!s?.presets)return;
+      const label=v3Node('label','ptv-field'),sel=v3Node('select');
+      function populate(){
+        sel.replaceChildren(new Option('沿用全域預設',''));
+        for(const p of loadToolkitSettings()[k].presets)sel.add(new Option(p.name,p.id));
+        const value=platformPrefs()[field]||'';
+        sel.value=Array.from(sel.options).some(x=>x.value===value)?value:''
+      }
+      populate();sel.addEventListener('focus',populate);sel.addEventListener('change',()=>setPlatformPrefs({[field]:sel.value}));
+      label.append(v3Node('span','',v3Name()+' 新對話預設'+name),sel);detail.prepend(label)
+    }
+    if(k==='doneNotify')detail.prepend(profileSwitch(v3Name()+' 允許完成通知與音效','notify',true));
+    if(k==='doneNotify'&&!IS_GEMINI)detail.prepend(profileSwitch('等待確認時提醒一次','wait',true));
+    if(k==='discordWebhook'||k==='telegramNotifications'){
+      detail.prepend(profileSwitch(v3Name()+' 允許傳送至 '+(k==='discordWebhook'?'Discord':'Telegram'),k,!IS_CLAUDE));
+      if(IS_CLAUDE)detail.prepend(v3Node('p','ptv-guide','連線設定沿用工具包的通知設定，請在 ChatGPT 管理憑證。此平台要另外開啟才會傳送。'))
+    }
+  }
+
+
+  function v3Graph(){
+    const el=v3Node('section','ptv-chart'),keys=['web','codex','claude','claudeCode','gemini'];
+    let period=7,selection='',day=0,records=[],stamp='';
+    const date=t=>{const d=new Date(t);return (d.getMonth()+1)+'/'+d.getDate()};
+    const sum=row=>row.reduce((a,b)=>a+b,0);
+    const svgEl=(k,props)=>{const node=document.createElementNS('http://www.w3.org/2000/svg',k);for(const [p,v] of Object.entries(props))node.setAttribute(p,String(v));return node};
+    function paint(){
+      const now=new Date(),dates=Array.from({length:period},(_,i)=>new Date(now.getFullYear(),now.getMonth(),now.getDate()-period+1+i).getTime());
+      const data=new Map([...keys,'other'].map(k=>[k,Array(period).fill(0)]));
+      for(const r of records){
+        const i=dates.findLastIndex(t=>r.timestamp>=t);if(i<0)continue;
+        (data.get(r.experience==='claudecode'?'claudeCode':r.experience)||data.get('other'))[i]++;
+      }
+      const all=dates.map((t,i)=>sum(Array.from(data.values()).map(v=>v[i]))),total=sum(all),d=data.get(selection)||all,amount=sum(d);
+      const head=v3Node('div','ptv-row'),controls=v3Node('div','ptv-tabs');
+      for(const n of [7,14]){
+        const b=v3Button('近 '+n+' 天',()=>{period=n;day=0;paint();el.querySelector('.ptv-tabs [aria-pressed=true]')?.focus({preventScroll:true})});
+        b.setAttribute('aria-pressed',String(period===n));controls.append(b)
+      }
+      head.append(v3Node('h3','',selection?v3Name(selection):'全部平台'),controls);
+      const numbers=v3Node('div','ptv-values');
+      for(const [name,value] of [['今日提問',d.at(-1)],['近 '+period+' 天',amount],['每日平均',(amount/period).toFixed(1)]]){
+        const box=v3Node('div');box.append(v3Node('span','',name),v3Node('strong','',String(value)),document.createTextNode(' 次'));numbers.append(box)
+      }
+      const graph=v3Node('div','ptv-plot'),peak=Math.max(3,Math.ceil((Math.max(...d)+1)/3)*3),labels=v3Node('div','ptv-dates'),out=v3Node('output');
+      const svg=svgEl('svg',{viewBox:'0 0 100 100',preserveAspectRatio:'none','aria-hidden':'true'});
+      const xy=d.map((v,i)=>[i/(period-1)*100,100-100*v/peak]),path=xy.map(([x,y],i)=>(i?'L':'M')+x+' '+y).join(' ');
+      svg.append(svgEl('path',{d:path+'V100 H0Z',fill:'currentColor',opacity:'.06'}),svgEl('path',{d:path,stroke:'currentColor',fill:'none','stroke-linejoin':'round','stroke-width':1.6,'vector-effect':'non-scaling-stroke'}));
+      for(let i=0;i<4;i++){const n=v3Node('span','ptv-grid',String(i*peak/3));n.style.bottom=(i/3*100)+'%';graph.append(n)}
+      graph.append(svg);
+      const update=i=>{day=period-1-i;out.textContent=date(dates[i])+'　'+d[i]+' 次';Array.from(graph.querySelectorAll('button')).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))};
+      xy.forEach(([x,y],i)=>{
+        const lab=v3Node('span','',i===period-1?'今天':date(dates[i]));lab.style.left=x+'%';
+        if(period===7||i===period-1||(i%2===0&&i<period-2))labels.append(lab);
+        const btn=v3Button('',()=>update(i),'ptv-point');
+        btn.setAttribute('aria-label',date(dates[i])+' 提問 '+d[i]+' 次');btn.style.left=x+'%';btn.style.top=y+'%';
+        btn.onfocus=btn.onpointerenter=()=>update(i);graph.append(btn)
+      });
+      update(period-day-1);
+      const caption=v3Node('div','ptv-row ptv-caption');caption.append(v3Node('span','','本機觀察，按日曆日統計'),out);
+      const box=v3Node('div','ptv-box');box.append(head,numbers,graph,labels,caption);
+      const rows=v3Node('div','ptv-data'),title=v3Node('div','ptv-row');title.append(v3Node('h3','','各平台提問'),selection?v3Button('顯示全部',()=>{selection='';paint()}):v3Node('span','','共 '+total+' 次'));rows.append(title);
+      for(const [k,values]of data){
+        const count=sum(values);if(!count&&k==='other')continue;
+        const ratio=total?count*100/total:0;
+        const b=v3Button('',()=>{selection=selection===k?'':k;day=0;paint();el.scrollIntoView({block:'nearest'})},'ptv-platform');
+        const bar=v3Node('i');bar.style.setProperty('--portion',ratio+'%');
+        b.setAttribute('aria-pressed',String(selection===k));b.append(v3Node('span','',v3Name(k)),bar,v3Node('b','',count+' 次'),v3Node('small','',Math.round(ratio)+'%'));rows.append(b)
+      }
+      el.replaceChildren(box,rows)
+    }
+    el.update=()=>{
+      const r=RollingQuestionCounter.getRecords({windowMs:14*86400000});
+      const signature=date(Date.now())+':'+r.map(x=>x.timestamp+':'+x.experience).join('/');
+      if(signature===stamp)return;records=r;stamp=signature;paint()
+    };
+    return el;
+  }
+
   StorageService.listen(TOOLBAR_VISIBILITY_KEY, () => Toolkit.syncRailCollapsedButtonVisibility());
+  StorageService.listen(V3_PROFILE,(_a,_b,remote)=>{if(!remote)return;Toolkit.sortToolButtons();Toolkit.applyStoredRailPosition();Toolkit.syncRailCollapsedButtonVisibility();applyV3Theme()});
   StorageService.listen(DISCORD_WEBHOOK_SETTINGS_KEY, () => Toolkit.syncRailCollapsedButtonVisibility());
   StorageService.listen(TELEGRAM_SETTINGS_KEY, () => Toolkit.syncRailCollapsedButtonVisibility());
   // One delegated handler survives toolbar remounts and never invokes the primary action.
@@ -22321,6 +22757,8 @@ html:root[data-peicd-narrow] .peicd-settings-page-head-v159:after{display:none!i
 }
 }
 `;
+    skin.textContent = "@layer peicdEditorial {\nhtml:root[data-pt-editorial]{\n--peicd-mono-g0:#212121!important;--peicd-mono-g1:#191919!important;--peicd-mono-g2:#242424!important;--peicd-mono-g3:#303030!important;--peicd-mono-g4:#424242!important;--peicd-mono-g5:#616161!important;--peicd-mono-g6:#888!important;--peicd-mono-g7:#b0b0b0!important;--peicd-mono-g8:#bdbdbd!important;--peicd-mono-g9:#ececec!important;--peicd-mono-ga:#f3f1ea!important;--peicd260-veil:#0008!important;--ptv-mark:#f0b384;--ptv-heading:\"Noto Serif TC\",\"Songti TC\",\"PMingLiU\",serif;\n--peicd-mono-v-detail:var(--peicd-mono-g1)!important;--peicd-mono-v-head:var(--peicd-mono-g3)!important;--peicd-mono-v-frame:var(--peicd-mono-g4)!important;--peicd-mono-shadow:none!important;\n--peicd-mono-mt:\"Noto Sans TC\",\"PingFang TC\",\"Microsoft JhengHei\",sans-serif!important}\nhtml:root[data-pt-editorial=light]{\n--peicd-mono-g0:#faf8f1!important;--peicd-mono-g1:#f2f0e8!important;--peicd-mono-g2:#fffef9!important;--peicd-mono-g3:#eae7dc!important;--peicd-mono-g4:#dedbd1!important;--peicd-mono-g5:#b6b2a7!important;--peicd-mono-g6:#979388!important;--peicd-mono-g7:#686660!important;--peicd-mono-g8:#63615b!important;--peicd-mono-g9:#34342f!important;--peicd-mono-ga:#23231f!important;--peicd260-veil:#13131045!important;--ptv-mark:#93441f}\nhtml:root :is(#peicd-gpt-toolkit-settings-modal,#peicd-gpt-toolkit-rail-exclude-modal,#peicd-prompt-queue-modal,#peicd-prompt-editor,#peicd-toc-panel,dialog.pt-panel,#peicd-prompt-queue-batch-dialog,#peicd-prompt-queue-custom-dialog){\n font-family:var(--peicd-mono-mt)!important;background:var(--peicd-mono-g0)!important;color:var(--peicd-mono-ga)!important;border:1px solid var(--peicd-mono-g5)!important;border-radius:6px!important;box-shadow:none!important}\nhtml:root :is(#peicd-gpt-toolkit-settings-modal,#peicd-gpt-toolkit-rail-exclude-modal,#peicd-prompt-queue-modal,#peicd-prompt-editor,dialog.pt-panel,#peicd-gpt-toolkit-rail,#peicd-toc-panel) :is(button,input:not([type=checkbox],[type=radio],[type=range]),textarea,select,.peicd-toolkit-button){border-radius:4px!important;transition:none!important;box-shadow:none!important}\nhtml:root #peicd-gpt-toolkit-rail[data-pt-side=left]{left:calc(var(--pt-x,0px) + max(12px,env(safe-area-inset-left)))!important;right:auto!important}\nhtml:root #peicd-gpt-toolkit-rail[data-peicd-rail-dragging=true]{transition:none!important}\nhtml:root :is(.peicd-settings-page-title-v159,.pt-panel h2,.peicd-prompt-queue-title,#peicd-gpt-toolkit-rail-exclude-modal .peicd-toolkit-settings-title,.ptv-chart h3){font-family:var(--ptv-heading)!important;letter-spacing:.02em!important;font-weight:700!important}\nhtml:root #peicd-gpt-toolkit-settings-modal .peicd-settings-page-head-v159:after{content:none!important}\nhtml:root .peicd-settings-page-head-v159{min-height:78px!important}\nhtml:root :is(.peicd-toolkit-settings-head,.pt-panel .pt-head){background:var(--peicd-mono-g2)!important;border-bottom:1px solid var(--peicd-mono-g4)!important}\nhtml:root .peicd-toolkit-settings-title-icon{border-radius:5px!important;width:31px!important;height:31px!important}\nhtml:root .peicd-toolkit-settings-head-actions{gap:10px!important}\nhtml:root .peicd-settings-side-v159 nav button[data-active=true]{background:var(--peicd-mono-g3)!important;color:var(--peicd-mono-ga)!important;box-shadow:inset 3px 0 var(--peicd-mono-ga)!important}\nhtml:root .peicd-settings-side-v159 input.peicd-settings-search-v159{border-radius:4px!important;border:1px solid var(--peicd-mono-g6)!important}\nhtml:root .peicd-settings-category-v159{background:none!important;gap:0!important}\nhtml:root .peicd-feature-card{box-shadow:none!important;border:0!important;border-bottom:1px solid var(--peicd-mono-g4)!important;border-radius:0!important;background:transparent!important}\nhtml:root .peicd-feature-card:not([data-open=true]) .peicd-feature-head{background:transparent!important}\nhtml:root .peicd-feature-card[data-always-open=true] .peicd-feature-head{background:none!important}\nhtml:root .peicd-feature-card[data-always-open=true] .peicd-feature-detail{padding:0 0 14px!important;background:none!important}\nhtml:root .peicd-feature-card[data-always-open=true] .peicd-feature-detail:before{display:none!important}\nhtml:root .peicd-feature-detail .peicd-toolkit-settings-block{border-radius:4px!important}\nhtml:root :is(.peicd-feature-detail,.peicd-feature-head,.peicd-toolkit-setting-row){border-radius:0!important}\nhtml:root #peicd-gpt-toolkit-settings-modal .peicd-toolkit-mini-note{color:var(--peicd-mono-g8)!important}\nhtml:root #ptv-theme{display:inline-flex!important;width:32px!important;min-width:32px!important;height:34px!important;border:none!important;background:none!important;align-items:center!important;justify-content:center!important;color:var(--peicd-mono-ga)!important;padding:0!important}\nhtml:root .ptv-platform-label{font:600 13px var(--peicd-mono-mt)!important;color:var(--peicd-mono-g8)!important;white-space:nowrap}\nhtml:root #peicd-gpt-toolkit-rail-exclude-modal{width:min(630px,calc(100vw - 24px))!important;max-height:min(870px,94dvh)!important;display:flex!important;flex-direction:column}\nhtml:root #peicd-gpt-toolkit-rail-exclude-modal .peicd-toolkit-settings-body{display:block!important;min-height:0;overflow-y:auto!important;padding:0 18px 12px!important;background:var(--peicd-mono-g0)!important}\nhtml:root #peicd-gpt-toolkit-rail-exclude-modal .peicd-toolkit-mini-note{display:block!important;color:var(--peicd-mono-g8)!important;font-size:13px!important;padding:12px 0}\nhtml:root .v3-order-row{display:grid;grid-template-columns:34px minmax(0,1fr) 56px 72px 80px;gap:5px;align-items:center;text-align:center;min-height:45px;border-bottom:1px solid var(--peicd-mono-g4);font:500 14px/1.45 var(--peicd-mono-mt);color:var(--peicd-mono-ga)}\nhtml:root .v3-order-head{position:sticky;top:0;z-index:1;background:var(--peicd-mono-g0);color:var(--peicd-mono-g8);font-size:12px;min-height:35px}\nhtml:root .v3-order-head>span:nth-child(2),.v3-btnname{text-align:left;overflow-wrap:anywhere}\nhtml:root .v3-order-row[data-drag]{background:var(--peicd-mono-g3)}.v3-order-row[data-target]{box-shadow:inset 0 2px var(--ptv-mark);background:var(--peicd-mono-g2)}\n.v3-order-steps{display:flex;align-items:center;justify-content:center;gap:3px}\nhtml:root .v3-order-steps button{display:grid!important;place-items:center!important;min-height:33px!important;height:33px!important;width:34px!important;min-width:0!important;font:17px var(--peicd-mono-mt)!important;padding:0!important;line-height:1!important}\n.v3-grip,.v3-checkbox,.v3-fixed{display:grid;place-items:center;height:42px;cursor:pointer}\n.v3-grip{touch-action:none;user-select:none;cursor:grab;font:22px Arial;color:var(--peicd-mono-g7)}\n.v3-fixed{font-size:12px;color:var(--peicd-mono-g8);cursor:auto}\nhtml:root :is(.v3-checkbox,.ptv-field) input[type=checkbox]{display:inline-block!important;position:static!important;appearance:auto!important;opacity:1!important;width:17px!important;height:17px!important;margin:0!important;cursor:pointer;accent-color:var(--peicd-mono-ga)!important}\nhtml:root .ptv-field,html:root .ptv-guide{display:flex!important;align-items:center;justify-content:space-between;gap:10px;min-height:48px;border-bottom:1px solid var(--peicd-mono-g4);font:500 13px/1.6 var(--peicd-mono-mt);color:var(--peicd-mono-ga);padding:10px 0}\nhtml:root .ptv-field select{max-width:50%!important}\nhtml:root .v3-steps{display:flex!important;justify-content:flex-end;flex-wrap:wrap;margin-top:8px;gap:6px!important}\nhtml:root .ptv-chart{display:block!important;color:var(--peicd-mono-ga)!important;min-width:0;padding:3px 0;width:100%;font-family:var(--peicd-mono-mt)!important}\n.ptv-row,.ptv-tabs,.ptv-values{display:flex;align-items:center;justify-content:space-between;gap:6px}\nhtml:root .ptv-row h3{font-size:18px!important;margin:0!important}\n.ptv-box{border:1px solid var(--peicd-mono-g4);border-radius:6px;background:var(--peicd-mono-g2);padding:15px 21px}\n.ptv-tabs{gap:2px;padding:3px;border:1px solid var(--peicd-mono-g4);border-radius:4px}\nhtml:root .ptv-chart button{background:none!important;color:var(--peicd-mono-g9)!important;border:0!important;font:500 13px var(--peicd-mono-mt)!important;min-height:32px!important;cursor:pointer!important;padding:4px 8px!important}\nhtml:root .ptv-tabs button[aria-pressed=true],html:root .ptv-chart button:hover,html:root .ptv-chart .ptv-platform[aria-pressed=true]{background:var(--peicd-mono-g3)!important}\n.ptv-values{margin:16px 0 13px}\n.ptv-values>div{width:33%;padding-left:5%;border-left:1px solid var(--peicd-mono-g4);color:var(--peicd-mono-g8);font:13px var(--peicd-mono-mt)}\n.ptv-values>div:first-child{padding:0;border:none}\n.ptv-values span{display:block}\n.ptv-values strong{font:500 31px/1.3 \"Segoe UI\",Arial,sans-serif;color:var(--peicd-mono-ga);font-variant-numeric:tabular-nums}\n.ptv-plot,.ptv-dates{position:relative;margin:0 14px 0 31px;height:129px}\n.ptv-grid{position:absolute;left:0;right:0;height:0;text-indent:-30px;white-space:nowrap;line-height:0;font:11px/0 Consolas,monospace;text-align:left;border-top:1px dashed var(--peicd-mono-g4);color:var(--peicd-mono-g8)}\nhtml:root .ptv-plot svg{display:block!important;position:absolute;inset:0;width:100%!important;height:100%!important;overflow:visible}\nhtml:root .ptv-plot button.ptv-point{display:block!important;position:absolute;transform:translate(-50%,-50%);min-height:0!important;min-width:0!important;padding:0!important;height:22px!important;width:22px!important;background:none!important}\n.ptv-point:before{content:\"\";display:block;width:8px;height:8px;margin:auto;background:var(--peicd-mono-g2);border:2px solid var(--peicd-mono-ga);border-radius:50%}\n.ptv-point[aria-pressed=true]:before{background:var(--ptv-mark);border-color:var(--ptv-mark)}\n.ptv-dates{height:26px;color:var(--peicd-mono-g8)}.ptv-dates span{position:absolute;top:9px;transform:translateX(-50%);font:12px \"Segoe UI\",var(--peicd-mono-mt);white-space:nowrap}\n.ptv-caption,.ptv-data>.ptv-row{font:12px var(--peicd-mono-mt);color:var(--peicd-mono-g8)}\n.ptv-caption output{color:var(--ptv-mark)}.ptv-data>.ptv-row{margin:19px 0 10px}\nhtml:root .ptv-chart .ptv-platform{display:grid!important;grid-template-columns:minmax(118px,1.2fr) 1fr 56px 44px!important;gap:10px!important;text-align:right!important;align-items:center;width:100%!important;border-top:1px solid var(--peicd-mono-g4)!important;border-radius:0!important;min-height:40px!important}\n.ptv-platform span{text-align:left}.ptv-platform i{height:4px;background:linear-gradient(90deg,var(--peicd-mono-g8) var(--portion),var(--peicd-mono-g4) var(--portion))}.ptv-platform small{font:12px Consolas,monospace}\n.ptv-old summary{padding-block:13px;cursor:pointer;font:500 13px var(--peicd-mono-mt)}\n@media(max-width:750px){\nhtml:root .peicd-toolkit-settings-head-actions{gap:3px!important}\nhtml:root .ptv-platform-label{font-size:11px!important}\nhtml:root #peicd-gpt-toolkit-rail-exclude-modal .peicd-toolkit-settings-body{padding:0 8px 10px!important}\nhtml:root .v3-order-row{grid-template-columns:26px minmax(0,1fr) 36px 55px 63px;gap:2px;font-size:12px}\nhtml:root .v3-order-steps button{height:34px!important;width:30px!important}\nhtml:root .ptv-row h3{font-size:15px!important}.ptv-box{padding:11px 8px}\nhtml:root .ptv-tabs button{font-size:11px!important;padding:3px 5px!important}\n.ptv-values>div{font-size:11px;padding-left:3%}.ptv-values strong{font-size:22px}\n.ptv-plot,.ptv-dates{margin-inline:21px 11px}.ptv-grid{text-indent:-22px;font-size:10px}.ptv-dates span{font-size:10px}\nhtml:root .ptv-chart .ptv-platform{grid-template-columns:109px 1fr 45px 34px!important;padding:4px 1px!important;gap:4px!important;font-size:12px!important}\n.ptv-caption{font-size:11px}.ptv-plot{height:111px}.ptv-row{flex-wrap:wrap}\n}\n}" + "@layer peicdEditorial {\nhtml:root #peicd-gpt-toolkit-settings-modal [data-peicd-feature-id=manualContext] .peicd-feature-controls,html:root .pt-dock-row .peicd-toolkit-mini-note,html:root .pt-dock-row .peicd-setting-help,html:root [data-peicd-setting-key=rollingQuestionCounter]>.peicd-toolkit-mini-note{display:none!important}\nhtml:root [data-peicd-setting-key=rollingQuestionCounter]{padding:0 0 12px!important;background:none!important;box-shadow:none!important;border:none!important}\nhtml:root .peicd-feature-card[data-always-open=true] :is(.peicd-feature-head,.peicd-feature-detail){padding-block:10px!important}\nhtml:root .peicd-feature-card[data-always-open=true] .peicd-feature-head{min-height:58px!important}\nhtml:root #peicd-manual-context-section{margin:0!important;padding:0!important;gap:6px!important;background:transparent!important;border:0!important}\nhtml:root #peicd-manual-context-section .peicd-capacity-observation-tools{margin:3px 0 0!important;padding:0!important;border:none!important}\nhtml:root #peicd-manual-context-section .peicd-capacity-observation-tools summary{padding:5px 0!important;font:500 12px var(--peicd-mono-mt)!important;color:var(--peicd-mono-g8)!important}\nhtml:root #peicd-manual-context-section :is([data-peicd-context-run],.peicd-toolkit-icon-btn){background:var(--peicd-mono-ga)!important;color:var(--peicd-mono-g0)!important;font:500 14px var(--peicd-mono-mt)!important;min-height:38px!important;border:none!important}\nhtml:root #peicd-manual-context-section .ptv-guide:empty{display:none!important}\nhtml:root #peicd-gpt-toolkit-settings-modal .pt-dock-row label{font:600 13px var(--peicd-mono-mt)!important}\nhtml:root #peicd-gpt-toolkit-settings-modal .ptv-field{display:flex!important;min-height:48px!important;padding:9px 0!important}\nhtml:root .peicd-feature-card[data-open=true] .peicd-feature-detail{background:var(--peicd-mono-g1)!important}\nhtml:root .peicd-feature-card[data-always-open=true] .peicd-feature-detail{background:none!important}\nhtml:root :is(#peicd-toc-sidebar,.pt-panel,#peicd-prompt-editor,#peicd-prompt-queue-modal) {border-radius:6px!important;box-shadow:none!important}\nhtml:root :is(.pt-panel,#peicd-prompt-editor,#peicd-prompt-queue-modal,#peicd-toc-sidebar) :is(button,select,textarea){border-radius:4px!important}\nhtml:root .ptv-row .ptv-tabs{flex-shrink:0}\n@media(min-width:740px){\nhtml:root #peicd-manual-context-section:has(.peicd-capacity-simple-groups[hidden]):has(.peicd-manual-context-status[hidden]):not(:has(details[open])){display:grid!important;grid-template-columns:1fr auto!important;align-items:center!important}\nhtml:root #peicd-manual-context-section .peicd-manual-context-controls{min-width:170px}\nhtml:root #peicd-manual-context-section .peicd-manual-context-controls button{width:100%!important}\n}\n@media(max-width:520px){html:root .ptv-platform-label{max-width:100px;overflow:hidden;text-overflow:ellipsis}html:root .ptv-chart .ptv-row{gap:3px!important}html:root .ptv-field{flex-wrap:wrap!important}html:root .ptv-field select{max-width:100%!important}html:root .peicd-settings-page-head-v159{min-height:54px!important}}\n}" + skin.textContent;
+    applyV3Theme();
     (document.head||document.documentElement).appendChild(skin);
     // A touch or pen press that opened the picker must not activate its first item on release.
     let contact=null;
@@ -22460,7 +22898,8 @@ html:root[data-peicd-narrow] .peicd-settings-page-head-v159:after{display:none!i
     storage: StorageService,
     chatAutoMemory: ChatAutoMemory,
     promptQueueTabRuntime: PromptQueueTabRuntimeService,
-    chatSurface,
+    chatSurface,chatInterlock,
+    claudeAdapter:IS_CLAUDE?Object.freeze({snapshot:claudeLive,composer:claudeEditor,parts:claudePromptParts,insert:insertClaudeText,usable:claudeUsable,norm:normClaude,witness:claudeWitness,accepted:claudeAccepted,count:notePlatformPrompt,platform:v3Platform}):null,
     settingsRegistry: SettingsRegistry,
     networkHub: NetworkHub,
     generationRequestInspector: GenerationRequestInspector,
@@ -22570,9 +23009,12 @@ html:root[data-peicd-narrow] .peicd-settings-page-head-v159:after{display:none!i
     Toolkit.ensureRail("startup");
     FontWheelService.sync();
     Toolkit.installRailGuard();
-    if (IS_GEMINI_OR_CLAUDE) {
-      Toolkit.installPlatformPlaceholders();
-      return;
+    if(IS_GEMINI_OR_CLAUDE)Toolkit.installPlatformPlaceholders();
+    if(IS_GEMINI){observeGeminiSubmit();return}
+    if(IS_CLAUDE){
+      installClaudeInput();
+      document.addEventListener('click',claudeCancel,true);
+      if(CoinSoundRuntimeService.isRuntimeEnabled())CoinSoundService.installUserActivationPriming();
     }
     SystemNotificationRuntimeService.ensureRuntimeButton();
     CoinSoundRuntimeService.ensureRuntimeButton();
@@ -23305,8 +23747,8 @@ html:root[data-peicd-narrow] .peicd-settings-page-head-v159:after{display:none!i
             document.addEventListener('keydown', beforeSend, true);
           }
 
-          if (IS_GEMINI_OR_CLAUDE) installPlatformPrefix();
-          else {
+      if(IS_GEMINI)installPlatformPrefix();
+      else if(!IS_CLAUDE){
             document.addEventListener("pointerdown", maybeApplyForButton, true);
             document.addEventListener("click", maybeApplyForButton, true);
             document.addEventListener("keydown", maybeApplyForEnter, true);
@@ -23745,11 +24187,13 @@ html:root[data-peicd-narrow] .peicd-settings-page-head-v159:after{display:none!i
             if (editEditor) applySuffixToEditor(editEditor);
           }
 
+      if(!IS_CLAUDE){
           document.addEventListener("pointerdown", maybeApplyForButton, true);
           document.addEventListener("click", maybeApplyForButton, true);
           document.addEventListener("keydown", maybeApplyForEnter, true);
           document.addEventListener("submit", maybeApplyForSubmit, true);
           installFastSuffixRequestPatch();
+      }
           createButton();
           ChatAutoMemory.subscribe(() => {
             suffixRuntimeEnabled = ChatAutoMemory.getEffectiveBoolean("promptSuffixEnabled");
@@ -29432,6 +29876,14 @@ ${SPLIT_READING_THEME_CSS}
           }
 
           async function collectConversationMessages(onProgress, options = {}) {
+        if(IS_CLAUDE){
+          const root=findNativeReadingRoot();
+          if(!root)throw new Error('找不到使用中的 Claude 對話。');
+          return ReadingNavigationService.messages(root).map((node,order)=>{
+            const role=ReadingNavigationService.role(node);
+            return {role,label:role==='user'?'使用者':v3Name(),text:ReadingNavigationService.text(node),time:null,hasTime:false,order};
+          }).filter(x=>x.text)
+        }
             try {
               const apiMessages = await collectConversationMessagesFromApi(onProgress, options);
               if (apiMessages.length) return apiMessages;
@@ -29487,6 +29939,7 @@ ${SPLIT_READING_THEME_CSS}
 
           function* buildTxtExportSteps(messages) {
             const lines = [];
+        if(IS_CLAUDE)lines.push('# '+v3Name()+' · 僅含匯出時已載入的文字','');
             for (const message of messages) {
               yield;
               if (!message || !message.text) continue;
@@ -31222,7 +31675,7 @@ a:hover { text-decoration-thickness:.1em; }
           const exportUrl = location.href;
           const printWindow = window.open("", "_blank");
           if (!printWindow) {
-            alert("瀏覽器阻擋了 PDF 列印分頁。請允許 chatgpt.com 開啟彈出式視窗後再試一次。");
+          alert("瀏覽器阻擋了 PDF 列印分頁。請允許目前網站開啟彈出式視窗後再試一次。");
             return false;
           }
           try { printWindow.opener = null; } catch { }
@@ -31234,12 +31687,12 @@ a:hover { text-decoration-thickness:.1em; }
             const core = Toolkit.readableConversationExport;
             if (!core || typeof core.collectMessages !== "function") throw new Error("可讀對話匯出核心尚未載入");
             const settings = mergePdfExportSettings(options.settings || loadPdfExportSettings());
-            const domMediaSummary = await preparePdfDomAssets((done, total) => {
+            const domMediaSummary = IS_CLAUDE?{}:await preparePdfDomAssets((done, total) => {
               const percent = Math.round((done / Math.max(1, total)) * 100);
               setButtonBusy(button, `載入使用者圖片 ${percent}%`);
             }, settings);
             if (location.pathname !== exportPath) throw new Error('對話已切換，已停止 PDF 匯出。');
-            const renderedTurns = collectRenderedTurns(settings);
+            const renderedTurns = IS_CLAUDE?[]:collectRenderedTurns(settings);
             const messages = await core.collectMessages((percent, label) => {
               const progress = Number.isFinite(Number(percent)) ? ` ${Math.max(0, Math.min(100, Math.round(Number(percent))))}%` : "";
               setButtonBusy(button, `${label || "整理對話中"}${progress}`);
@@ -31251,7 +31704,7 @@ a:hover { text-decoration-thickness:.1em; }
             }, settings);
             setButtonBusy(button, "建立 GPT 對話版面…");
             const metadata = {
-              title: cleanTitle(exportTitle),
+          title: cleanTitle(exportTitle)+(IS_CLAUDE?' · 已載入的對話文字':''),
               sourceUrl: exportUrl,
               exportedAt: new Date(),
             };
@@ -31291,7 +31744,7 @@ a:hover { text-decoration-thickness:.1em; }
             const renderedMediaCount = renderedTurns.reduce((sum, turn) => sum + Number(turn.mediaCount || 0), 0);
             const sourceNote = renderedTurns.length
               ? `已保留 ${renderedTurns.length} 個目前頁面渲染的對話區塊${renderedProcessCount ? `、${renderedProcessCount} 個可見思考／工作區塊` : ""}${renderedMediaCount ? `與 ${renderedMediaCount} 個圖片／附件區塊` : ""}；未渲染內容由主線資料補齊。${domMediaSummary.unresolved ? `仍有 ${domMediaSummary.unresolved} 張圖片無法載入，已保留占位。` : ""}`
-              : "目前頁面沒有可用的渲染區塊，已使用主線 Markdown 與圖片資產後備補齊。";
+              : IS_CLAUDE?'僅匯出目前載入的對話文字。': "目前頁面沒有可用的渲染區塊，已使用主線 Markdown 與圖片資產後備補齊。";
             try { Toolkit.setStatus(`PDF 列印頁已建立。${sourceNote}`); } catch { }
             return true;
           } catch (error) {
@@ -32647,7 +33100,7 @@ a:hover { text-decoration-thickness:.1em; }
     runModule("編輯時 Enter 送出", run_editEnterSend);
   }
 
-  if (isFeatureEnabled("doneNotify")) {
+  if (!IS_CLAUDE && isFeatureEnabled("doneNotify")) {
 
     function run_doneNotify() {
       /*
@@ -41047,10 +41500,12 @@ ${formatProjectCatalogSourceReport(sourceProjects.length || renderedProjects.len
 (() => {
   'use strict';
 
-  const HOST_OK = location.hostname === 'chatgpt.com' || location.hostname === 'chat.openai.com';
+  const CLAUDE_HOST=location.hostname==='claude.ai';
+  const HOST_OK = CLAUDE_HOST || location.hostname === 'chatgpt.com' || location.hostname === 'chat.openai.com';
   if (!HOST_OK && !['gemini.google.com', 'claude.ai'].includes(location.hostname)) return;
   const pageWindow = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
   const toolkitCore = window.PEICD_TOOLKIT?.core || pageWindow.PEICD_TOOLKIT?.core || {};
+  const claude=CLAUDE_HOST?toolkitCore.claudeAdapter:null;
   const ChatDomObserver = toolkitCore.chatDomObserver;
   const NavigationObserver = toolkitCore.navigationObserver;
   const GenerationStatus = toolkitCore.generationStatus || null;
@@ -41985,7 +42440,9 @@ html #peicd-gpt-toolkit-rail .peicd-toolkit-button.peicd-toolkit-runtime-toggle[
   }
 
   function getConversationKey() {
+    if(claude)return ChatAutoMemory.conversationKey(location.href);
     const path = normalizePath(location.pathname || '');
+    if(/^\/local\/[a-z0-9-]{8,120}$/i.test(path))return path;
     if (/^\/c\/[a-z0-9][a-z0-9-]{7,}$/i.test(path)) return path;
     if (/^\/g\/g-(?:p-)?[^/]+\/c\/[a-z0-9][a-z0-9-]{7,}$/i.test(path)) return path;
     return '';
@@ -43333,6 +43790,7 @@ html #peicd-gpt-toolkit-rail .peicd-toolkit-button.peicd-toolkit-runtime-toggle[
   }
 
   function getComposer() {
+    if(claude)return claude.composer();
     if (Efficiency?.findComposer) return Efficiency.findComposer(COMPOSER_SELECTORS, isLikelyComposerCandidate);
     for (const selector of COMPOSER_SELECTORS) {
       let elements = [];
@@ -44077,6 +44535,7 @@ html #peicd-gpt-toolkit-rail .peicd-toolkit-button.peicd-toolkit-runtime-toggle[
   }
 
   function isGenerating() {
+    if(claude)return !claude.snapshot().ready;
     const busySnapshot = promptQueueBusySnapshot();
     let busy = busySnapshot.busy;
     if (busy && state.trustedGenerationActive) {
@@ -44225,11 +44684,51 @@ html #peicd-gpt-toolkit-rail .peicd-toolkit-button.peicd-toolkit-runtime-toggle[
     });
   }
 
+
+  async function submitClaudeText(text,item,blocked) {
+    const key=getConversationKey(), editor=claude.composer();
+    const fail=(message,pause=false)=>{
+      if(pause&&key===getConversationKey())setRuntimeEnabled(false,'claude-safety');
+      return {ok:false,code:'claude-hold',retryable:false,message}
+    };
+    if(!key||blocked()||!editor||!claude.snapshot().ready)return fail('等待可辨識的 Claude 對話及輸入框。');
+    if(state.composing||getComposerText(editor)||hasComposerNonTextPayload(editor)||editor.closest('[data-has-attachments="true"]'))return fail('輸入框有草稿或附件，已保留原內容並等待。');
+    const ready=()=>!blocked()&&key===getConversationKey()&&!state.composing&&editor===claude.composer()&&
+      !hasComposerNonTextPayload(editor)&&!editor.closest('[data-has-attachments="true"]')&&readRunnableQueueItems()[0]?.id===item.id&&
+      !promptEditorBlocksAutomation()&&claude.snapshot().ready;
+    const value=claude.parts(text).whole, before=claude.witness();
+    try{
+      if(!ready())return fail('等待輸入框可用。');
+      claude.insert(editor,value,true);
+      for(let i=0;i<18;i++){
+        await sleep(80);
+        if(!ready()||claude.norm(getComposerText(editor))!==claude.norm(value))return fail('草稿或對話已變更，已暫停佇列。請先檢查輸入框。',true);
+        const button=claude.snapshot().send;
+        if(!claude.usable(button))continue;
+        const origin=claude.platform();
+        button.click();
+        for(let j=0;j<38;j++){
+          await sleep(110);
+          if(key!==getConversationKey())return fail('對話已切換，請檢查上一個對話。');
+          const check=claude.snapshot();
+          if(claude.accepted(before,check)){
+            claude.count(origin);
+            return {ok:true,networkConfirmed:false,message:'Claude 已接收提問。'}
+          }
+          if(check.state==='waiting'||check.state==='error')break
+        }
+        return fail('未確認 Claude 已接收。佇列已暫停，請先核對，避免重複送出。',true)
+      }
+      return fail('無法確認送出按鈕，已暫停，請檢查草稿。',true)
+    }catch{return fail('輸入狀態已改變，佇列已暫停。',true)}
+  }
+
   async function submitPromptText(text, queueItem = null) {
     if (!isFeatureEnabled() || !isRuntimeEnabled()) return {ok:false,code:'queue-paused',message:'Queue 已關閉或本次匯入資料待重新整理，未送出。'};
     const sendQueueKey = getQueueStorageKey();
     const executionBlocked = () => manualInterruptBlocksAutomation() || !isFeatureEnabled() || !isRuntimeEnabled() || getQueueStorageKey() !== sendQueueKey
       || (queueItem && !readItems().some((item) => item.id === queueItem.id));
+    if(claude)return submitClaudeText(text,queueItem,executionBlocked);
     if (executionBlocked()) return {ok:false,code:'queue-paused',message:'待送項目已取消，或排程已停用，未送出。'};
     if (promptEditorBlocksAutomation()) return {ok:false,message:PROMPT_EDITOR_WAIT};
     const composer = getComposer();
@@ -44525,6 +45024,27 @@ html #peicd-gpt-toolkit-rail .peicd-toolkit-button.peicd-toolkit-runtime-toggle[
     }
 
     if (state.processing) return;
+    if(!claude&&(readItems().length||state.waitingForGeneration)){
+      const gate=toolkitCore.chatInterlock?.();
+      if(gate==='waiting'||gate==='error'){
+        setRuntimeEnabled(false,'chat-state');
+        setStatus(gate==='waiting'?'等待你處理，佇列已暫停。':'回覆發生錯誤，佇列已暫停。');return
+      }
+      if(gate==='unknown'){setStatus('尚未確認目前對話，正在等待。');return}
+    }
+    if(claude){
+      const surface=claude.snapshot();
+      if(!conversationKey){if(readItems().length)setStatus('尚未取得穩定的 Claude 對話識別，保留佇列並等待。');return}
+      if(!surface.ready&&!surface.busy){
+        if(readItems().length||state.waitingForGeneration){
+          setRuntimeEnabled(false,'claude-state');
+          setStatus(({waiting:'Claude 正在等待確認',error:'Claude 發生錯誤'})[surface.state]||'無法判斷 Claude 工作狀態');
+        }
+        return
+      }
+      if(surface.busy){state.lastBusyAt=Date.now();if(state.waitingForGeneration){state.sawGenerationAfterSend=true;if(state.lockKey)refreshLock(state.lockKey)}return}
+      if(Date.now()-state.lastBusyAt<1200)return;
+    }
 
     if (state.waitingForGeneration) {
       if (state.lockKey) refreshLock(state.lockKey);
@@ -44587,7 +45107,7 @@ html #peicd-gpt-toolkit-rail .peicd-toolkit-button.peicd-toolkit-runtime-toggle[
 
       const itemToSend = current[0];
       const sendStartedAt=Date.now();
-      const sentAssistantSignature=latestAssistantCompletionSnapshot().signature;
+      const sentAssistantSignature=claude?"":latestAssistantCompletionSnapshot().signature;
       const result = await submitPromptText(itemToSend.text, itemToSend);
       if (!result.ok) {
         if (detectVisibleRateLimitError()) noteQueueRateLimit('prompt-queue-send-rejected');
@@ -44608,6 +45128,7 @@ html #peicd-gpt-toolkit-rail .peicd-toolkit-button.peicd-toolkit-runtime-toggle[
       // v2.4.50：送出期間使用者仍可能新增／編輯／重排 Queue。
       // 不可用送出前的 current.slice(1) 覆寫最新陣列，否則同時新增的項目會偶發消失。
       const latestAfterSend = readItems();
+      if(claude&&conversationKey!==getConversationKey()){setStatus('對話已切換，請檢查送出狀態。');return}
       writeItems(latestAfterSend.filter((entry) => entry.id !== itemToSend.id));
       updateBadge();
       renderQueueListIfOpen();
@@ -45132,8 +45653,10 @@ html #peicd-gpt-toolkit-rail .peicd-toolkit-button.peicd-toolkit-runtime-toggle[
       state.lastConversationKey = getConversationKey();
       state.lastQueueStorageKey = getQueueStorageKey();
       const restoredItems = restorePromptQueueForConversation(state.lastQueueStorageKey);
+      if(!claude){
       installTrustedGenerationListeners();
       installQueueSendPipelineProbe();
+      }
       installPromptScriptShortcut();
       createButton();
       exposePromptQueueApi();
@@ -47591,6 +48114,21 @@ html #peicd-gpt-toolkit-rail .peicd-toolkit-button.peicd-toolkit-runtime-toggle[
       keywords: ["完整資料", "JSON", "百分比", "免校準", "估計指數", "觀測", "未來5輪", "3600000", "3,600,000", "360 萬字元", "6000000", "600 萬字元", "舊制", "正文", "工具", "分支", "資料品質", "context", "容量", "分析", "對話上限"],
       advanced: false,
       render({ body }) {
+          if(location.hostname==='claude.ai'){
+            const section=makeEl('div','peicd-toolkit-settings-block','');
+            section.id=SECTION_ID;
+            const note=makeEl('div','ptv-guide','');
+            const action=makeEl('button','peicd-toolkit-icon-btn','開始分析');
+            action.type='button';
+            action.addEventListener('click',()=>{
+              const api=resolveToolkit()?.core?.readingNavigation;
+              const messages=api?.messages()||[];
+              const count=messages.reduce((n,node)=>n+api.text(node).length,0);
+              note.textContent=messages.length?'目前已載入 '+messages.length+' 個訊息區塊，共 '+count.toLocaleString('zh-TW')+' 字元。僅供參考。':'找不到已載入的對話內容。';
+              action.textContent='重新分析';
+            });
+            section.append(note,action);body.append(section);return section
+          }
         injectSettingsSectionIfOpen(body);
         queueMicrotask(updateSettingsSection);
         return body.querySelector(`#${SECTION_ID}`);

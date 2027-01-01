@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         GPT 工具包
 // @namespace    https://peicd100.local/
-// @version      2.6.0
-// @description  PEICD GPT Toolkit v2.6.0（GitHub 更新版）
+// @version      3.0.0
+// @description  PEICD GPT Toolkit v3.0.0（GitHub 更新版）
 // @author       PEICD100
 // @license      AGPL-3.0
 // @match        https://chatgpt.com/*
